@@ -1,18 +1,23 @@
 import logging
-from logging.handlers import RotatingFileHandler
 import os
 import sys
 import time
 import traceback
+from logging.handlers import RotatingFileHandler
 
 import openai
 from dotenv import load_dotenv
 from openai import OpenAI
+from prompt_toolkit import PromptSession
 
-
-from log_context import set_session, set_turn, reset_turn, ContextFilter
-
-from agent_config import DATA_DIR, INTERACTIVE, LOG_PATH, SYSTEM, LOG_BACKUPS, LOG_MAX_BYTES
+from agent_config import (
+    DATA_DIR,
+    INTERACTIVE,
+    LOG_BACKUPS,
+    LOG_MAX_BYTES,
+    LOG_PATH,
+    SYSTEM,
+)
 from events.display import ConsoleDisplay
 from events.event_log import EventLog
 from events.replay import drop_aborted, load_events, rebuild_messages
@@ -20,7 +25,8 @@ from events.sessions import get_session, update_session_title
 from events.todos import CANCELLED, TERMINAL, TodoStore, latest_todos, resume_note
 from events.types import MessageEvent
 from events.utils import abort_turn
-from llm import call_llm, RequestTooLarge
+from llm import RequestTooLarge, call_llm
+from log_context import ContextFilter, reset_turn, set_session, set_turn
 from parseArgs import parse_args
 from permissions.approver import build_gate
 from permissions.gate import Gate
@@ -94,7 +100,7 @@ def run_turn(messages, start_id, checkpoint, event_log,project_dir, session_id, 
 
     try:
         for attempt in range(MAX_TODO_NUDGES + 1):
-            reply = call_llm(client, messages, available_functions, event_log=event_log, session_id = session_id, tool_profile = tool_profile, gate=gate)
+            reply = call_llm(client, messages, available_functions, event_log=event_log, session_id = session_id, tool_profile = tool_profile, gate=gate, turn_start=checkpoint)
 
             if nudge_at is not None:
                 del messages[nudge_at]
@@ -195,6 +201,13 @@ def restore_system_prompt(messages, todo_store):
     if not todo_store.active and messages[0]["content"] != SYSTEM:
         messages[0] = {"role": "system", "content": SYSTEM}
 
+def make_message_reader():
+
+    if not INTERACTIVE:
+        return lambda:input()
+    session = PromptSession()
+    return lambda: session.prompt("User : ")
+
 def run_agent(session_id, events_path, project_dir, gate, tool_profile, one_shot_prompt=None,):
     # Initialize the event log for this session here.
     # Adapt this to your EventLog constructor.
@@ -261,12 +274,18 @@ def run_agent(session_id, events_path, project_dir, gate, tool_profile, one_shot
     one_shot = one_shot_prompt is not None
     user_input = one_shot_prompt
 
+    #messgae_reader
+    read_message = make_message_reader()
+
     while True:
         if not one_shot:
             try:
-                user_input = input("User : " if INTERACTIVE else "")
+                user_input = read_message()
             except (EOFError, KeyboardInterrupt):
                 break
+
+            if not user_input.strip():
+                continue          # empty Enter: don't send a blank message to the model
 
         if len(messages) == 1:
             update_session_title(

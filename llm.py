@@ -71,7 +71,7 @@ def too_large_kind(exc):
    
 
 def call_llm(client: OpenAI, messages: list, available_functions: dict,
-             event_log: EventLog, session_id: str, tool_profile:str, gate) -> str:
+             event_log: EventLog, session_id: str, tool_profile:str, gate, turn_start=None) -> str:
     """Run the model until it answers, executing tool calls along the way.
 
     Malformed calls are reported back to the model as tool results instead of
@@ -85,7 +85,7 @@ def call_llm(client: OpenAI, messages: list, available_functions: dict,
     for step in range(MAX_STEPS):
 
         #calculate if inside budget
-        to_send, estimate = fit_to_budget(messages, selected_tools, CONTEXT_BUDGET)
+        to_send, estimate = fit_to_budget(messages, selected_tools, CONTEXT_BUDGET, turn_start)
 
         if estimate > CONTEXT_BUDGET:
             raise RequestTooLarge(
