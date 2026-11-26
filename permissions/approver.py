@@ -1,6 +1,27 @@
 #Ask the user wheter a tool call may run
+import sys
 from dataclasses import dataclass
+
 from agent_config import INTERACTIVE
+
+try:
+    import termios   # macOS / Linux only
+except ImportError:
+    termios = None
+
+
+def discard_typeahead():
+    """Drop anything typed or pasted before the approval question appeared.
+
+    The terminal input is one shared queue: text typed while the model was
+    working would otherwise be read as the answer to "Allow? (y/n)".
+    """
+    if termios is None:
+        return
+    try:
+        termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
+    except (termios.error, OSError, ValueError):
+        pass   # not a real terminal: nothing to drop
 
 
 @dataclass(frozen=True)
@@ -34,6 +55,7 @@ class TerminalApprover:
         print(describe(tool, args))
         print(f"({reason})")
 
+        discard_typeahead()   # the answer must be typed after the question is shown
         try:
             reply = input("Allow? (y/n) ")
         except (EOFError, KeyboardInterrupt):
