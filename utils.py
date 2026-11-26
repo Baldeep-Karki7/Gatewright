@@ -1,15 +1,16 @@
 import logging
 import os
+import signal
 import subprocess
 
-from agent_config import ROOT, READ_MAX_CHARS  # READ_MAX_CHARS comes from .env
+from agent_config import READ_MAX_CHARS, ROOT  # READ_MAX_CHARS comes from .env
 
 logger = logging.getLogger(__name__)
 
 READ_MAX_LINES = 2000      # default lines returned per call
 READ_MAX_LINE_CHARS = 2000 # longer lines (minified files) are cut
 
-
+SHELL_TIMEOUT = 30
 
 def safe_path(p):
     full = os.path.realpath(os.path.join(ROOT, p))
@@ -102,16 +103,37 @@ def shell_env():
     env.setdefault("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
     return env
 
+
+def kill_group(proc):
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass # the group is already gone
+
+
 def run_shell(command):
 
     # The gate (permissions/gate.py) has already asked the user when needed.
-    try:
-        r = subprocess.run(command, shell=True, capture_output=True, text=True,
-                           timeout=30, check=False,env= shell_env())
-    except subprocess.TimeoutExpired:
-        return "error: command timed out after 30s"
+    proc = subprocess.Popen(
+        command, shell=True, text=True, cwd=ROOT, env=shell_env(),
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, start_new_session=True
+    )
 
-    return f"exit={r.returncode}\nstdout:\n{r.stdout[:5000]}\nstderr:\n{r.stderr[:5000]}"
+    try:
+        out, err = proc.communicate(timeout=SHELL_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        kill_group(proc)
+
+        try:
+            proc.communicate(timeout=2)
+        except subprocess.TimeoutExpired:
+            pass
+
+        return f"error: command timed out after {SHELL_TIMEOUT}"
+    finally:
+        kill_group(proc)
+
+    return f"exit={proc.returncode}\nstdout:\n{out[:5000]}\nstderr:\n{err[:5000]}"
 
 
 
