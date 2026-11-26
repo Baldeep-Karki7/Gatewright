@@ -117,20 +117,39 @@ def validate_todos(payload, previous = None):
             )
         if prior.status == IN_PROGRESS and item.status == PENDING:
             raise ValueError(f"{item.id} cannot go from in_progress back to pending")
-
-    unfinished = [i for i in items if i.status not in TERMINAL]
-
-    if unfinished:
-        active = [i for i in unfinished if i.status == IN_PROGRESS]
-        if len(active) != 1:
-            raise ValueError(
-            "keep exactly one item in_progress while work remains; "
-            "mark finished items completed"
-        )
+        
     return items
 
 
+def choose_active(items, previous = None)->tuple[list, str]:
+    """Make sure exaclty one unfinished item is in progress
+    """
 
+    unfinished = [i for i in items if i.status not in TERMINAL]
+
+    if not unfinished:
+        return items, "" #all done:nothing to start
+
+    active = [i for i in items if i.status == IN_PROGRESS]
+    if len(active) == 1:
+        return items,  "" #already correct
+
+    if not active:
+        keep = unfinished[0]
+        note = f"(started : {keep.content})"
+    else:
+        was_active = {i.id for i in (previous or []) if i.status == IN_PROGRESS}
+
+        #if num of active greater than one
+        keep = next((i for i in active if i.id in was_active), active[0])
+        note = f"(only one item can be in_progress; kept: {keep.content})"
+
+    fixed = [i.model_copy(update={"status" : IN_PROGRESS if i.id == keep.id else PENDING}) if i.status in (PENDING, IN_PROGRESS) else i for i in items]
+
+    return fixed, note
+    
+
+    
 
 class TodoStore:
     """In-memory mirror of event-sourced todo list"""
@@ -166,6 +185,8 @@ class TodoStore:
         except ValueError as exc:
             return f"error: {exc}"
 
+        items, note = choose_active(items, previous=self.items)
+
         start = turn_start_id or self.turn_start_id
         event = self.event_log.append(
             TodoEvent( todos = items, turn_start_id = start),
@@ -175,7 +196,8 @@ class TodoStore:
 
         self.items = list(items)
         self.turn_start_id = event.turn_start_id
-        return render(items)
+        text = render(items)
+        return f"{text}\n{note}" if note else text
              
 
 
