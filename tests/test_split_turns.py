@@ -1,5 +1,5 @@
-import unittest
 from context import split_turns
+
 
 def test_two_user_messages_make_two_groups():
     #Arrange input
@@ -45,7 +45,7 @@ def test_tool_result_stays_with_its_turn():
     ]
 
     # Act
-    head, groups = split_turns(messages)
+    _ , groups = split_turns(messages)
 
     # Assert
     assert len(groups) == 2

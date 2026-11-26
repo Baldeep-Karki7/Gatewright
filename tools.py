@@ -91,7 +91,8 @@ TODO_TOOL = {
         "name" : "todo_write",
         "description": (
             "Plan and track multi-step work. Replaces the whole list each time, so "
-            "include every item. Keep exactly one item in_progress while work remains. "
+            "include every item. Keep exactly one item in_progress while work remains; "
+            "if none is in_progress, the first pending item is started for you. "
             "Mark an item completed only after the work and its check are done. "
             "Do not use for a single trivial step."
         ),

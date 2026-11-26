@@ -1,4 +1,5 @@
 import os
+
 from utils import run_shell, shell_env
 
 FAKE_KEY = "gsk-FAKE_TEST_KEY"
