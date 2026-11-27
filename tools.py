@@ -41,7 +41,10 @@ WRITE_TOOL = {
     "type" : "function",
         "function" : {
             "name" : "write_file",
-            "description" : "Write to a new file",
+             "description" : (
+                "Create a new file, or replace a whole existing file that you have "
+                "read in this session. To change part of a file, use edit_file."
+            ),
             "parameters" : {
                 "type" : "object",
                 "properties" : {"file_name" :{"type" : "string"}, "text" : {"type" : "string"}},

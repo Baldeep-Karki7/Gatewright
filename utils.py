@@ -12,6 +12,20 @@ READ_MAX_LINE_CHARS = 2000 # longer lines (minified files) are cut
 
 SHELL_TIMEOUT = 30
 
+_seen = {}
+
+def _mtime(full):
+    return os.stat(full).st_mtime_ns
+
+def remember(full):
+    #Record that model has seen this file as it is now
+    _seen[full] = _mtime(full)
+
+def forget_reads():
+    #forget everything the model has seen for tests
+    _seen.clear()
+
+
 def safe_path(p):
     full = os.path.realpath(os.path.join(ROOT, p))
     if full != ROOT and not full.startswith(ROOT + os.sep):
@@ -23,8 +37,20 @@ def list_dir(path):
     return '\n'.join(os.listdir(full))
 
 def write_file(file_name, text):
+
+    full = safe_path(file_name)
+
+    if os.path.exists(full):
+        if full not in _seen:
+            return (f"error: {file_name} already exists and you have not read it. "
+                    "Read it first, or use edit_file to change part of it.")
+
+        if _mtime(full) != _seen[full]:
+            return (f"error: {file_name} changed since you last read it. "
+                    "Read it again before replacing it.")
     with open(safe_path(file_name), 'w') as file:
         file.write(text)
+    remember(full)
     return f"wrote the contents in the file {file_name}\n"
 
 def read_file(file_name, offset=1, limit=READ_MAX_LINES):
@@ -37,8 +63,10 @@ def read_file(file_name, offset=1, limit=READ_MAX_LINES):
     offset = max(1, int(offset))
     limit = max(1, min(int(limit), READ_MAX_LINES))
 
-    with open(safe_path(file_name), 'r') as file:
+    full = safe_path(file_name)
+    with open(full, 'r') as file:
         lines = file.readlines()
+    remember(full)
 
     total = len(lines)
     if total == 0:
@@ -70,7 +98,8 @@ def read_file(file_name, offset=1, limit=READ_MAX_LINES):
     return text
     
 def edit_file(file_name, old, new, multiple_replace = False):
-    with open(safe_path(file_name),'r') as file:
+    full = safe_path(file_name)
+    with open(full,'r') as file:
         content = file.read()
 
     count = content.count(old)
@@ -89,9 +118,10 @@ def edit_file(file_name, old, new, multiple_replace = False):
     if count > 1 and not multiple_replace: 
         return f"error: text matches {count} time. Include more surrounding texts so it matches exactly once"
    
-
-    with open(safe_path(file_name), 'w') as file:
+    full = safe_path(file_name)
+    with open(full, 'w') as file:
         file.write(content.replace(old, new))
+    remember(full)
     return "ok"
 
 #The only environment variables shell command get. Everything else including API kets loaded from the .env is left out
