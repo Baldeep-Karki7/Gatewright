@@ -9,7 +9,6 @@ logger = logging.getLogger(__name__)
 
 READ_MAX_LINES = 2000      # default lines returned per call
 READ_MAX_LINE_CHARS = 2000 # longer lines (minified files) are cut
-
 SHELL_TIMEOUT = 30
 
 _seen = {}
@@ -90,7 +89,7 @@ def read_file(file_name, offset=1, limit=READ_MAX_LINES):
     notes = []
     if end < total:
         notes.append(f"showing lines {offset}-{end} of {total}. "
-                     f"Call read_file again with offset={end + 1} to see more")
+                     f"the file continues at offset={end + 1} if you need more")
     if cut_lines:
         notes.append("some long lines were cut")
     if notes:
@@ -242,7 +241,4 @@ def change_report(before, after):
         logger.error("git diff failed %s", status.stderr)
         return None
     return status.stdout.strip()
-    
-
-
-        
+   
