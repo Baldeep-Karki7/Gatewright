@@ -33,7 +33,7 @@ DONT_ASK = "dont_ask"
 BYPASS = "bypass"
 MODES  = (PLAN, DEFAULT, ACCEPT_EDITS, DONT_ASK, BYPASS)
 
-READ_TOOLS = {"read_file", "list_dir"}
+READ_TOOLS = {"read_file", "list_dir", "grep"}
 EDIT_TOOLS = {"edit_file", "write_file"}
 SHELL_TOOLS = {"run_shell"}
 INTERNAL_TOOLS = {"todo_write"}
