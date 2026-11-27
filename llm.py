@@ -9,11 +9,11 @@ from dotenv import load_dotenv
 from openai import OpenAI
 
 from agent_config import CONTEXT_BUDGET, DATA_DIR
-from context import fit_to_budget
+from context import fit_to_budget, CLEARED
 from events.event_log import EventLog
 from events.types import ActionEvent, MessageEvent, ObservationEvent
 from tool_profiles import TOOL_PROFILES
-from tools import EDIT_TOOL, LIST_TOOL, READ_TOOL, SHELL_TOOL, TODO_TOOL, WRITE_TOOL
+from tools import EDIT_TOOL, LIST_TOOL, READ_TOOL, SHELL_TOOL, TODO_TOOL, WRITE_TOOL, GREP_TOOL
 
 logger = logging.getLogger(__name__)
 
@@ -22,7 +22,7 @@ load_dotenv()
 MAX_STEPS = 20
 MODEL_NAME = os.environ["GROQ_MODEL_NAME"]
 
-TOOLS = [READ_TOOL, LIST_TOOL, WRITE_TOOL, SHELL_TOOL, EDIT_TOOL, TODO_TOOL]
+TOOLS = [READ_TOOL, LIST_TOOL, WRITE_TOOL, SHELL_TOOL, EDIT_TOOL, TODO_TOOL, GREP_TOOL]
 
 
 class RequestTooLarge(Exception):
@@ -92,9 +92,13 @@ def call_llm(client: OpenAI, messages: list, available_functions: dict,
                 "context_length",
                 f"about {estimate} tokens after trimming; budget is {CONTEXT_BUDGET}"
             )
+
+        cleared = sum(1 for m in to_send if m.get("content") == CLEARED)
+        dropped = len(messages) - len(to_send)
+
+        if dropped or cleared:
+            logger.info("TRIM dropped %d old messages, cleared %d tool outputs, (~%d tokens sent)", dropped, cleared, estimate)
         
-        if len(to_send) < len(messages):
-            logger.info("TRIM sending %d of %d messages (~%d tokens)", len(to_send), len(messages), estimate)
         try:
             response = client.chat.completions.create(
                 model=MODEL_NAME,

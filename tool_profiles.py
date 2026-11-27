@@ -2,6 +2,7 @@ TOOL_PROFILES = {
     "readonly": {
         "read_file",
         "list_dir",
+        "grep"
     },
 
     "development": {
@@ -10,7 +11,8 @@ TOOL_PROFILES = {
         "write_file",
         "edit_file",
         "run_shell",
-        "todo_write"
+        "todo_write",
+        "grep"
     },
 }
 

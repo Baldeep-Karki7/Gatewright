@@ -40,6 +40,7 @@ from utils import (
     snapshot,
     write_file,
 )
+from grep_tool import grep
 
 #create a handler for logs for more control
 handler = RotatingFileHandler(
@@ -77,6 +78,7 @@ available_functions = {
     "write_file": write_file,
     "run_shell": run_shell,
     "edit_file": edit_file,
+    "grep" : grep
 }
 
 MAX_TODO_NUDGES = 2
