@@ -29,7 +29,7 @@ LIST_TOOL = {
     "type" : "function",
     "function" : {
         "name" : "list_dir",
-        "description" : "List all the files present in the workspace",
+        "description" : "List all the files present in the workspace. if the file name is already given in the prompt, dont use list_dir in the beginning unless absolutely necessary",
         "parameters" : {
             "type" : "object",
             "properties" : {"path" : {"type" : "string", "description": "Directory path relative to workspace (use \".\" for root)"}},
