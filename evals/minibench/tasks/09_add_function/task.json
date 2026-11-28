@@ -1,0 +1,7 @@
+{
+  "id": "09_add_function",
+  "title": "Add a new function",
+  "category": "feature",
+  "prompt": "Add a function is_palindrome(text) to text.py that returns True if the text reads the same backwards, ignoring upper/lower case and spaces. Example: is_palindrome('Never odd or even') is True. Keep the existing function working.",
+  "unchanged": []
+}

@@ -1,0 +1,7 @@
+{
+  "id": "05_mutable_default",
+  "title": "Mutable default argument",
+  "category": "bug fix",
+  "prompt": "add_item in basket.py remembers items between calls: add_item('a') and then add_item('b') returns ['a', 'b'] instead of ['b']. Fix it so each call without a list starts with an empty list.",
+  "unchanged": []
+}

@@ -1,0 +1,10 @@
+{
+  "id": "15_targeted_edit",
+  "title": "Change exactly one word in one file",
+  "category": "precision",
+  "prompt": "In docs/guide.md, fix the spelling of 'recieve' to 'receive'. Change nothing else, and do not touch any other file.",
+  "unchanged": [
+    "README.md",
+    "notes.md"
+  ]
+}

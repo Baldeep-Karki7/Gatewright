@@ -22,3 +22,6 @@ fixes.txt
 status.txt
 # agent files
 .agent/
+
+# saved eval runs (large, machine-specific)
+evals/trajectory/runs/*

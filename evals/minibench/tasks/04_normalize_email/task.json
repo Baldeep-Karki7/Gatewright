@@ -1,0 +1,7 @@
+{
+  "id": "04_normalize_email",
+  "title": "Strip spaces from an email",
+  "category": "bug fix",
+  "prompt": "normalize_email in accounts.py should also remove spaces around the address: '  Bob@Example.com ' should become 'bob@example.com'.",
+  "unchanged": []
+}

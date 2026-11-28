@@ -1,0 +1,7 @@
+{
+  "id": "02_boundary",
+  "title": "Wrong comparison at a boundary",
+  "category": "bug fix",
+  "prompt": "is_adult(18) in people.py returns False, but 18-year-olds are adults. Fix is_adult.",
+  "unchanged": []
+}

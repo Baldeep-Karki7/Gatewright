@@ -1,0 +1,7 @@
+{
+  "id": "10_add_parameter",
+  "title": "Add an optional parameter",
+  "category": "feature",
+  "prompt": "Add an optional parameter punctuation to greet in greeting.py, with default '!', so that greet('Ann', punctuation='?') returns 'Hello, Ann?'. Existing calls like greet('Ann') must keep returning 'Hello, Ann!'.",
+  "unchanged": []
+}

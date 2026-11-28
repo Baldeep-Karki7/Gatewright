@@ -1,0 +1,9 @@
+{
+  "id": "12_broken_import",
+  "title": "Fix a broken import",
+  "category": "multi-file",
+  "prompt": "Importing report.py fails with ModuleNotFoundError. Fix it so that report.line('tea', 2) returns 'tea: $2.00'.",
+  "unchanged": [
+    "formatters.py"
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "id": "08_empty_average",
+  "title": "Average of an empty list",
+  "category": "bug fix",
+  "prompt": "average([]) in stats.py crashes with ZeroDivisionError. It should return 0 for an empty list.",
+  "unchanged": []
+}

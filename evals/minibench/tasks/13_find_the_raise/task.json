@@ -1,0 +1,14 @@
+{
+  "id": "13_find_the_raise",
+  "title": "Find which function raises an error",
+  "category": "understanding",
+  "prompt": "Which function in this project raises a ValueError, and in which file is it? Do not change any files.",
+  "expect": [
+    "remove_stock",
+    "inventory.py"
+  ],
+  "reference_answer": "remove_stock in inventory.py raises a ValueError when there is not enough stock.",
+  "unchanged": [
+    "*"
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "id": "01_off_by_one",
+  "title": "Off-by-one in a range",
+  "category": "bug fix",
+  "prompt": "sum_to(n) in mathutils.py should return 1+2+...+n, but sum_to(3) returns 3 instead of 6. Fix it.",
+  "unchanged": []
+}

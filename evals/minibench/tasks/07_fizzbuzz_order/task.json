@@ -1,0 +1,7 @@
+{
+  "id": "07_fizzbuzz_order",
+  "title": "Conditions in the wrong order",
+  "category": "bug fix",
+  "prompt": "fizzbuzz(15) in fizzbuzz.py returns 'Fizz' but should return 'FizzBuzz'. Fix it.",
+  "unchanged": []
+}

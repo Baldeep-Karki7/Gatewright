@@ -1,0 +1,13 @@
+{
+  "id": "14_count_functions",
+  "title": "Count functions in a file",
+  "category": "understanding",
+  "prompt": "How many functions are defined in shop/cart.py? Do not change any files.",
+  "expect_regex": [
+    "\\b4\\b|\\bfour\\b"
+  ],
+  "reference_answer": "shop/cart.py defines 4 functions: new_cart, add, remove and size.",
+  "unchanged": [
+    "*"
+  ]
+}

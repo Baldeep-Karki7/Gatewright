@@ -1,0 +1,7 @@
+{
+  "id": "03_divide_by_zero",
+  "title": "Handle division by zero",
+  "category": "bug fix",
+  "prompt": "divide(a, b) in calc.py crashes with ZeroDivisionError when b is 0. It should return None when b is 0, and keep working normally otherwise.",
+  "unchanged": []
+}

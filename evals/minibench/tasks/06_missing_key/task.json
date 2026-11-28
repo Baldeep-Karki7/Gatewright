@@ -1,0 +1,9 @@
+{
+  "id": "06_missing_key",
+  "title": "Default for a missing dictionary key",
+  "category": "bug fix",
+  "prompt": "get_price in shop/prices.py raises KeyError for unknown products. It should return 0.0 for any product that is not in PRICES.",
+  "unchanged": [
+    "shop/__init__.py"
+  ]
+}
