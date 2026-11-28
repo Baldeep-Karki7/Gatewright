@@ -15,6 +15,9 @@ Default mode: **`accept_edits`**: reads and edits run silently, shell commands a
 > step toward production quality. CLI flags, permission semantics and file formats may
 > still change between commits. Every bug found and fixed along the way is recorded in
 > [`FIXLOG.md`](FIXLOG.md).
+>
+> How well it works is measured, not guessed: see [Evals](#evals) and
+> [`evals/RESULTS.md`](evals/RESULTS.md).
 
 ---
 
@@ -65,14 +68,14 @@ message; values below the minimum are raised to it.
 
 | Variable | Default | Minimum | What it controls |
 |---|---|---|---|
-| `HARNESS_READ_MAX_CHARS` | `16000` | `1000` | Max characters one `read_file` call returns (~4–5k tokens) |
+| `HARNESS_READ_MAX_CHARS` | half the context budget (`9000` with the default budget) | `1000` | Max characters one `read_file` call returns (~3k tokens). Follows `HARNESS_CONTEXT_BUDGET` unless set, so one full-size read always fits in a request |
 | `HARNESS_CONTEXT_BUDGET` | `6000` | `2000` | Max estimated tokens sent per API request |
 | `HARNESS_LOG_MAX_BYTES` | `5242880` (5 MiB) | `10240` | Size at which `agent.log` is rotated |
 | `HARNESS_LOG_BACKUPS` | `3` | `1` | Rotated log files kept (`agent.log.1` … `.N`) |
 
 The defaults fit Groq's on-demand tier, which allows **8,000 tokens per minute**: a
 single request larger than that is rejected outright (HTTP 413). Raise
-`HARNESS_CONTEXT_BUDGET` and `HARNESS_READ_MAX_CHARS` if your tier allows more.
+`HARNESS_CONTEXT_BUDGET` if your tier allows more; `HARNESS_READ_MAX_CHARS` grows with it.
 
 ---
 
@@ -288,6 +291,7 @@ Tests show the full rule behaviour (`tests/test_policy.py`).
 |---|---|---|
 | `read_file` | `file_name`, optional `offset`, `limit` | read (always allowed) |
 | `list_dir` | `path` | read (always allowed) |
+| `grep` | `pattern`, optional `path`, `file_glob`, `ignore_case`, `output`, `context` | read (always allowed) |
 | `write_file` | `file_name`, `text` | edit |
 | `edit_file` | `file_name`, `old`, `new` | edit |
 | `run_shell` | `command` | shell |
@@ -301,6 +305,11 @@ File paths are confined to the directory the harness is started from by
 are cut. Text is returned exactly as stored, so it can be copied into `edit_file`. When
 anything was left out the result ends with a note such as
 `[truncated: showing lines 1-1710 of 5000. Call read_file again with offset=1711 to see more]`.
+
+**`grep`** searches file contents with `git grep -E` (extended regex), so gitignored
+files are never searched. `output="files"` lists matching files only; `context` adds up
+to 5 lines around each match. Results stop at 100 lines or 6,000 characters, whichever
+comes first. No match returns `no matches`.
 
 **`run_shell`** runs with a 30-second timeout and output capped at 5,000 characters per
 stream. Commands get a **minimal environment** (`PATH`, `HOME`, `USER`, `LANG`,
@@ -467,6 +476,9 @@ without a `.env` set dummy values:
 GROQ_API_KEY=dummy GROQ_MODEL_NAME=dummy ./venv/bin/python -m pytest -q
 ```
 
+`pytest.ini` limits collection to `tests/`: the hidden tests in `evals/` belong to their
+eval tasks and are run by the eval scripts, not by pytest.
+
 Tracebacks printed during the run (`RuntimeError: approver crashed`,
 `RuntimeError: boom`) are expected: those tests check that failures are handled.
 
@@ -480,6 +492,41 @@ git clone . /tmp/harness-ci-check && cd /tmp/harness-ci-check
 GROQ_API_KEY=dummy GROQ_MODEL_NAME=dummy ~/Desktop/harness/venv/bin/python -m pytest -q
 cd - && rm -rf /tmp/harness-ci-check
 ```
+
+---
+
+## Evals
+
+Two eval sets, both run the real harness on a fresh temporary copy of a small project
+(batch mode, `--mode accept_edits`: edits allowed, every shell command refused).
+
+| Eval | Measures | Graded by |
+|---|---|---|
+| `evals/trajectory/` (15 items) | **how** the agent works: which tools, in what order, cost, time | outcome (test, untouched files, answer); the tool flow is shown next to a designed flow for reading, not graded |
+| `evals/minibench/` (15 tasks) | **whether** it fixes things, SWE-bench style | hidden tests the agent never sees |
+
+```bash
+venv/bin/python evals/trajectory/run.py                 # run all items, save each run (calls the API)
+venv/bin/python evals/trajectory/check.py               # grade the newest run (no API calls)
+venv/bin/python evals/trajectory/run.py --item traj_14_two_bugs_two_files   # one item
+```
+
+`run.py` saves every run to `evals/trajectory/runs/<time>/` (events, agent.log, files
+after the run; not in git). `check.py` writes `report.json` there and adds a section to
+[`evals/RESULTS.md`](evals/RESULTS.md): per item pass/fail, calls, tokens, time,
+rate-limit waits, and designed vs actual tool flow.
+
+Cost and time per run come from `agent.log` (`evals/calculate_cost.py`,
+`evals/calculate_speed.py`): time is split into model, tools, rate-limit waits and
+retried errors.
+
+**Groq free tier:** 8,000 tokens/minute and 200,000 tokens/day. One full trajectory run
+uses about 130,000 tokens, so run single items (`--item`) while working on a change.
+
+**First baseline (2026-11-28):** 12/15 passed, 128k tokens, 520 s (452 s of it waiting
+on rate limits). Found so far: a malformed tool call repeated until the step limit
+(traj_09), a model that keeps searching after `no matches` (traj_15), and an answer
+check that was too strict (traj_13).
 
 ---
 
