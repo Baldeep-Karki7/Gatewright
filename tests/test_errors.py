@@ -2,18 +2,18 @@
 
 Run from the repo root: venv/bin/python -m tests.test_errors
 
-Fakes the API client so every error path runs without a network call.
+Fakes providers.complete so every error path runs without a network call.
+The errors are built the way litellm raises them for Groq.
 """
 import types
 import unittest
+from unittest import mock
 
-import httpx
-import openai
+import litellm
 
 import agent
 import llm
-
-REQ = httpx.Request("POST", "https://api.groq.com/openai/v1/chat/completions")
+import providers
 
 # Body shapes taken from the real 413 in agent.log; the 400 one follows
 # OpenAI's documented context_length_exceeded error.
@@ -33,10 +33,24 @@ BODY_429 = {"error": {"message": "Rate limit reached", "type": "tokens",
 
 
 def api_error(status, body):
-    """Build the exception the SDK itself would raise for this response."""
-    client = openai.OpenAI(api_key="x", base_url="https://example.invalid")
-    resp = httpx.Response(status, request=REQ, json=body)
-    return client._make_status_error(body["error"]["message"], body=body, response=resp)
+    """Build the exception litellm raises for this Groq response.
+
+    Mirrors litellm's exception mapping (exception_mapping_utils.py):
+    - "Request too large" (Groq's 413) becomes RateLimitError (status 429)
+    - a recognised context overflow becomes ContextWindowExceededError
+    - any other 400 becomes BadRequestError
+    - 429 becomes RateLimitError
+    """
+    err = body["error"]
+    msg = f"GroqException - {err['message']}"
+    kw = dict(model="openai/gpt-oss-20b", llm_provider="groq")
+    if "Request too large" in err["message"]:
+        return litellm.RateLimitError(message=f"RateLimitError: {msg}", body=err, **kw)
+    if status == 429:
+        return litellm.RateLimitError(message=msg, body=err, **kw)
+    if "maximum context length" in err["message"]:
+        return litellm.ContextWindowExceededError(message=msg, body=err, **kw)
+    return litellm.BadRequestError(message=msg, body=err, **kw)
 
 
 def ok_response(text="done"):
@@ -46,15 +60,13 @@ def ok_response(text="done"):
         usage=types.SimpleNamespace(prompt_tokens=1, completion_tokens=1))
 
 
-class FakeClient:
-    """create() raises/returns the scripted items in order."""
+class FakeComplete:
+    """Stands in for providers.complete: raises/returns scripted items in order."""
     def __init__(self, *script):
         self.script = list(script)
         self.calls = 0
-        self.chat = types.SimpleNamespace(
-            completions=types.SimpleNamespace(create=self._create))
 
-    def _create(self, **kw):
+    def __call__(self, model, messages, tools):
         self.calls += 1
         item = self.script.pop(0) if self.script else self.last
         self.last = item
@@ -72,9 +84,10 @@ class FakeLog:
         return event
 
 
-def run_call_llm(client, messages):
-    return llm.call_llm(client, messages, {}, event_log=FakeLog(),
-                        session_id="s", tool_profile="development", gate=None)
+def run_call_llm(fake, messages):
+    with mock.patch.object(providers, "complete", fake):
+        return llm.call_llm(messages, {}, event_log=FakeLog(),
+                            session_id="s", tool_profile="development", gate=None)
 
 
 class ClassifyTests(unittest.TestCase):
@@ -96,33 +109,33 @@ class ClassifyTests(unittest.TestCase):
 
 class CallLlmTests(unittest.TestCase):
     def test_413_raises_request_too_large_without_retry(self):
-        client = FakeClient(api_error(413, BODY_413))
+        fake = FakeComplete(api_error(413, BODY_413))
         with self.assertRaises(llm.RequestTooLarge) as cm:
-            run_call_llm(client, [{"role": "user", "content": "hi"}])
+            run_call_llm(fake, [{"role": "user", "content": "hi"}])
         self.assertEqual(cm.exception.kind, "rate_limit_tokens")
-        self.assertEqual(client.calls, 1)
+        self.assertEqual(fake.calls, 1)
 
     def test_400_context_raises_request_too_large_without_retry(self):
-        client = FakeClient(api_error(400, BODY_400_CTX))
+        fake = FakeComplete(api_error(400, BODY_400_CTX))
         messages = [{"role": "user", "content": "hi"}]
         with self.assertRaises(llm.RequestTooLarge) as cm:
-            run_call_llm(client, messages)
+            run_call_llm(fake, messages)
         self.assertEqual(cm.exception.kind, "context_length")
-        self.assertEqual(client.calls, 1)
+        self.assertEqual(fake.calls, 1)
         self.assertEqual(len(messages), 1, "nothing should be fed back to the model")
 
     def test_400_tool_error_is_fed_back_then_succeeds(self):
-        client = FakeClient(api_error(400, BODY_400_TOOL), ok_response("fixed"))
+        fake = FakeComplete(api_error(400, BODY_400_TOOL), ok_response("fixed"))
         messages = [{"role": "user", "content": "hi"}]
-        self.assertEqual(run_call_llm(client, messages), "fixed")
-        self.assertEqual(client.calls, 2)
+        self.assertEqual(run_call_llm(fake, messages), "fixed")
+        self.assertEqual(fake.calls, 2)
         self.assertIn("rejected before any tool ran", messages[-1]["content"])
 
     def test_429_is_re_raised_unchanged(self):
-        client = FakeClient(api_error(429, BODY_429))
-        with self.assertRaises(openai.RateLimitError):
-            run_call_llm(client, [{"role": "user", "content": "hi"}])
-        self.assertEqual(client.calls, 1)
+        fake = FakeComplete(api_error(429, BODY_429))
+        with self.assertRaises(litellm.RateLimitError):
+            run_call_llm(fake, [{"role": "user", "content": "hi"}])
+        self.assertEqual(fake.calls, 1)
 
 
 class RunTurnTests(unittest.TestCase):

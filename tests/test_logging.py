@@ -11,8 +11,10 @@ import logging
 import re
 import types
 import unittest
+from unittest import mock
 
 import llm
+import providers
 
 SECRET_FILE = "OLLAMA_API_KEY=sk-FAKE-OLLAMA-111\nGROQ_API_KEY=gsk_FAKE_GROQ_222\n"
 SECRETS = ["sk-FAKE-OLLAMA-111", "gsk_FAKE_GROQ_222", "WRITE_TEXT_333",
@@ -53,13 +55,15 @@ def response(msg):
         usage=types.SimpleNamespace(prompt_tokens=1, completion_tokens=1))
 
 
-class ScriptedClient:
-    """First reply: the given tool calls. Second reply: a plain answer."""
+class ScriptedComplete:
+    """Stands in for providers.complete.
+    First reply: the given tool calls. Second reply: a plain answer."""
     def __init__(self, tool_calls):
         self.replies = [response(Msg(tool_calls=tool_calls)),
                         response(Msg(content="done"))]
-        self.chat = types.SimpleNamespace(
-            completions=types.SimpleNamespace(create=lambda **kw: self.replies.pop(0)))
+
+    def __call__(self, model, messages, tools):
+        return self.replies.pop(0)
 
 
 class FakeLog:
@@ -115,9 +119,10 @@ class LoggingTests(unittest.TestCase):
 
     def run_calls(self, tool_calls, profile="development", deny=()):
         log = FakeLog()
-        llm.call_llm(ScriptedClient(tool_calls), [{"role": "user", "content": "go"}],
-                     dict(TOOLS), event_log=log, session_id="s",
-                     tool_profile=profile, gate=Gate(deny))
+        with mock.patch.object(providers, "complete", ScriptedComplete(tool_calls)):
+            llm.call_llm([{"role": "user", "content": "go"}],
+                         dict(TOOLS), event_log=log, session_id="s",
+                         tool_profile=profile, gate=Gate(deny))
         return log
 
     def assert_no_secrets(self):

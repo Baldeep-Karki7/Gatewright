@@ -5,9 +5,11 @@ Run from the repo root: venv/bin/python -m tests.test_context
 import copy
 import types
 import unittest
+from unittest import mock
 
 import agent
 import llm
+import providers
 from context import CLEARED, estimate_tokens, fit_to_budget
 from tests.logged_session import MESSAGES, TURN_START
 
@@ -103,14 +105,13 @@ def ok_response(text="done"):
         usage=types.SimpleNamespace(prompt_tokens=1, completion_tokens=1))
 
 
-class RecordingClient:
+class RecordingComplete:
+    """Stands in for providers.complete and records what was sent."""
     def __init__(self):
         self.sent = []
-        self.chat = types.SimpleNamespace(
-            completions=types.SimpleNamespace(create=self._create))
 
-    def _create(self, **kw):
-        self.sent.append(copy.deepcopy(kw["messages"]))
+    def __call__(self, model, messages, tools):
+        self.sent.append(copy.deepcopy(messages))
         return ok_response()
 
 
@@ -130,17 +131,18 @@ class CallLlmTests(unittest.TestCase):
     def tearDown(self):
         llm.CONTEXT_BUDGET = self._budget
 
-    def call(self, client, msgs):
-        return llm.call_llm(client, msgs, {}, event_log=FakeLog(), session_id="s",
-                            tool_profile="development", gate=None)
+    def call(self, fake, msgs):
+        with mock.patch.object(providers, "complete", fake):
+            return llm.call_llm(msgs, {}, event_log=FakeLog(), session_id="s",
+                                tool_profile="development", gate=None)
 
     def test_7_sends_trimmed_copy_keeps_full_history(self):
         llm.CONTEXT_BUDGET = 3000
         msgs = [SYS] + turn(1, size=9000) + [{"role": "user", "content": "now"}]
         n_before = len(msgs)
-        client = RecordingClient()
-        self.call(client, msgs)
-        sent = client.sent[0]
+        fake = RecordingComplete()
+        self.call(fake, msgs)
+        sent = fake.sent[0]
         self.assertLess(len(sent), n_before, "old turn should not be sent")
         self.assertEqual(sent[0], SYS)
         self.assertEqual(len(msgs), n_before, "full history kept (no new msg on plain reply)")
@@ -149,20 +151,20 @@ class CallLlmTests(unittest.TestCase):
     def test_5b_nothing_fits_raises_context_length_without_api_call(self):
         llm.CONTEXT_BUDGET = 2000
         msgs = [SYS, {"role": "user", "content": "Z" * 30000}]
-        client = RecordingClient()
+        fake = RecordingComplete()
         with self.assertRaises(llm.RequestTooLarge) as cm:
-            self.call(client, msgs)
+            self.call(fake, msgs)
         self.assertEqual(cm.exception.kind, "context_length")
-        self.assertEqual(client.sent, [], "no API call should be made")
+        self.assertEqual(fake.sent, [], "no API call should be made")
 
 
 class RunTurnTests(unittest.TestCase):
     def test_5c_over_budget_rolls_back_turn(self):
-        saved = (agent.snapshot, llm.CONTEXT_BUDGET, agent.client)
+        saved = (agent.snapshot, llm.CONTEXT_BUDGET, providers.complete)
         agent.snapshot = lambda: None
         llm.CONTEXT_BUDGET = 2000
         try:
-            agent.client = RecordingClient()
+            providers.complete = RecordingComplete()
             msgs = [SYS, {"role": "user", "content": "Z" * 30000}]
             log = FakeLog()
             todo = types.SimpleNamespace(items=[], active=False)
@@ -171,7 +173,7 @@ class RunTurnTests(unittest.TestCase):
             self.assertEqual(msgs, [SYS])
             self.assertEqual([e.type for e in log.events], ["turn_aborted"])
         finally:
-            agent.snapshot, llm.CONTEXT_BUDGET, agent.client = saved
+            agent.snapshot, llm.CONTEXT_BUDGET, providers.complete = saved
 
     def test_8_old_trim_messages_removed(self):
         import utils

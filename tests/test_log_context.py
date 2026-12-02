@@ -1,8 +1,8 @@
 """Step 3b: every agent.log line carries session= and turn= ids.
 
 Runs a real one-shot session (run_agent) in a temporary project folder with a
-fake API client, captures log lines through agent.py's own filter and format,
-and checks the ids on lines from our modules and from httpx/openai.
+fake providers.complete, captures log lines through agent.py's own filter and format,
+and checks the ids on lines from our modules and from httpx/providers.
 
 Run from the repo root: venv/bin/python -m tests.test_log_context
 """
@@ -16,6 +16,7 @@ import unittest
 
 import agent
 import llm
+import providers
 from events.replay import load_events
 from events.sessions import create_session
 from log_context import ContextFilter, set_session
@@ -34,16 +35,17 @@ def tool_call_msg():
     return msg
 
 
-class FakeClient:
-    """Logs like the real SDK does, then replies: tool call, then answer."""
+class FakeComplete:
+    """Logs like the real call does (httpx request, providers retry), then
+    replies: tool call, then answer."""
     def __init__(self, fail=False):
         self.fail = fail
         self.replies = [tool_call_msg(), types.SimpleNamespace(content="done", tool_calls=None)]
-        self.chat = types.SimpleNamespace(completions=types.SimpleNamespace(create=self.create))
 
-    def create(self, **kw):
-        logging.getLogger("httpx").info('HTTP Request: POST /chat/completions "HTTP/1.1 200 OK"')
-        logging.getLogger("openai._base_client").info("Retrying request in 2.0 seconds")
+    def __call__(self, model, messages, tools):
+        # litellm sets the httpx logger to WARNING, so only warnings reach agent.log
+        logging.getLogger("httpx").warning("HTTP Request: POST /chat/completions \"HTTP/1.1 429 Too Many Requests\"")
+        logging.getLogger("providers").warning("Retrying in 2s after RateLimitError")
         if self.fail:
             raise RuntimeError("boom")
         return types.SimpleNamespace(
@@ -74,12 +76,12 @@ class LogContextTests(unittest.TestCase):
         self.root.setLevel(logging.INFO)
 
         self.tmp = tempfile.mkdtemp()
-        self.saved = (agent.DATA_DIR, llm.DATA_DIR, agent.snapshot, agent.client)
+        self.saved = (agent.DATA_DIR, llm.DATA_DIR, agent.snapshot, providers.complete)
         agent.DATA_DIR = llm.DATA_DIR = self.tmp
         agent.snapshot = lambda: None
 
     def tearDown(self):
-        agent.DATA_DIR, llm.DATA_DIR, agent.snapshot, agent.client = self.saved
+        agent.DATA_DIR, llm.DATA_DIR, agent.snapshot, providers.complete = self.saved
         self.root.removeHandler(self.cap)
         for h in self.real_handlers:
             self.root.addHandler(h)
@@ -93,7 +95,7 @@ class LogContextTests(unittest.TestCase):
     def run_session(self, fail=False):
         session_id, events_path = create_session(self.tmp)
         set_session(session_id)                        # what __main__ does after get_session
-        agent.client = FakeClient(fail=fail)
+        providers.complete = FakeComplete(fail=fail)
         agent.run_agent(session_id, events_path=events_path, project_dir=self.tmp,
                         gate=Gate(), tool_profile="development", one_shot_prompt="hi")
         return session_id, events_path
@@ -113,7 +115,7 @@ class LogContextTests(unittest.TestCase):
             self.assertEqual(session, session_id)
             self.assertEqual(turn, user_id, f"{name}: {msg}")
         names = {l[2] for l in turn_lines}
-        for expected in ("httpx", "openai._base_client", "llm", "agent"):
+        for expected in ("httpx", "providers", "llm", "agent"):
             self.assertIn(expected, names, f"no tagged line from {expected}")
         self.assertTrue(any("TOOL name=list_dir" in l[3] for l in turn_lines))
 
