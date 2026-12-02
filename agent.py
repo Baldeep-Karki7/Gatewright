@@ -1,15 +1,13 @@
 import logging
-import os
 import sys
 import time
 import traceback
 from logging.handlers import RotatingFileHandler
 
-import openai
 from dotenv import load_dotenv
-from openai import OpenAI
 from prompt_toolkit import PromptSession
 
+import providers
 from agent_config import (
     DATA_DIR,
     INTERACTIVE,
@@ -25,6 +23,7 @@ from events.sessions import get_session, update_session_title
 from events.todos import CANCELLED, TERMINAL, TodoStore, latest_todos, resume_note
 from events.types import MessageEvent
 from events.utils import abort_turn
+from grep_tool import grep
 from llm import RequestTooLarge, call_llm
 from log_context import ContextFilter, reset_turn, set_session, set_turn
 from parseArgs import parse_args
@@ -40,7 +39,6 @@ from utils import (
     snapshot,
     write_file,
 )
-from grep_tool import grep
 
 #create a handler for logs for more control
 handler = RotatingFileHandler(
@@ -64,12 +62,6 @@ logging.basicConfig(level=logging.INFO, handlers= [handler])
 logger = logging.getLogger(__name__)
 
 load_dotenv()
-client = OpenAI(
-    base_url="https://api.groq.com/openai/v1",
-    api_key=os.environ["GROQ_API_KEY"],
-    max_retries=4,
-    timeout=120.0,)
-
 
 
 available_functions = {
@@ -102,7 +94,7 @@ def run_turn(messages, start_id, checkpoint, event_log,project_dir, session_id, 
 
     try:
         for attempt in range(MAX_TODO_NUDGES + 1):
-            reply = call_llm(client, messages, available_functions, event_log=event_log, session_id = session_id, tool_profile = tool_profile, gate=gate, turn_start=checkpoint)
+            reply = call_llm( messages, available_functions, event_log=event_log, session_id = session_id, tool_profile = tool_profile, gate=gate, turn_start=checkpoint)
 
             if nudge_at is not None:
                 del messages[nudge_at]
@@ -139,15 +131,15 @@ def run_turn(messages, start_id, checkpoint, event_log,project_dir, session_id, 
         else:
             print("The conversation no longer fits in the model's context window. Start a new session or ask about a smaller part of the code")
         abort_turn(messages, checkpoint, start_id, event_log, e, project_dir, session_id)
-    except openai.AuthenticationError as e:
+    except providers.AuthenticationError as e:
         logger.exception("Auth failed")
         print("API key rejected. Check Ollama API key")
         abort_turn(messages, checkpoint, start_id, event_log, e, project_dir, session_id)
-    except openai.RateLimitError as e:
+    except providers.RateLimitError as e:
         logger.exception("Rate limited after retries")
         print("Too many requests. Wait a minute and retry")
         abort_turn(messages, checkpoint, start_id, event_log, e, project_dir, session_id)
-    except (openai.APIConnectionError, openai.APITimeoutError) as e:
+    except (providers.APIConnectionError, providers.Timeout) as e:
         logger.exception("Could not reach the API")
         print("Network failure after retries. Check the connection and try again")
         abort_turn(messages, checkpoint, start_id, event_log, e, project_dir, session_id)

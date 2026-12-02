@@ -4,20 +4,23 @@ import os
 import time
 from uuid import uuid4
 
-import openai
-from dotenv import load_dotenv
-from openai import OpenAI
-
+import providers
 from agent_config import CONTEXT_BUDGET, DATA_DIR
-from context import fit_to_budget, CLEARED
+from context import CLEARED, fit_to_budget
 from events.event_log import EventLog
 from events.types import ActionEvent, MessageEvent, ObservationEvent
 from tool_profiles import TOOL_PROFILES
-from tools import EDIT_TOOL, LIST_TOOL, READ_TOOL, SHELL_TOOL, TODO_TOOL, WRITE_TOOL, GREP_TOOL
+from tools import (
+    EDIT_TOOL,
+    GREP_TOOL,
+    LIST_TOOL,
+    READ_TOOL,
+    SHELL_TOOL,
+    TODO_TOOL,
+    WRITE_TOOL,
+)
 
 logger = logging.getLogger(__name__)
-
-load_dotenv()
 
 MAX_STEPS = 20
 MODEL_NAME = os.environ["GROQ_MODEL_NAME"]
@@ -51,26 +54,27 @@ def get_tools_for_profile(profile):
 def too_large_kind(exc):
     """Why the request is too big or None if it'ssome other error"""
 
+    if isinstance(exc, providers.ContextWindowExceededError):
+        return "context_length"
+    
+
     status = getattr(exc, "status_code", None)
     code = getattr(exc, "code", None)
     text = str(getattr(exc, "message", exc)).lower()
 
     #413 : one:request is bigger thatn per-minute token limit (Groq)
-    if status == 413:
+    #litellm reports it as a 429 RateLimitError, so check the message too
+    if status == 413 or providers.is_request_too_large(exc):
        return "rate_limit_tokens"
 
    #400: messages list doens't fit in the models' context window
-    if status == 400 and (
-        code == "context_length_exceeded"
-        or "context length" in text
-        or "maximum context" in text
-    ):
+    if status == 400 and (code == "context_length_exceeded" or "context length" in text or "maximum context" in text):
        return "context_length"
 
     return None
    
 
-def call_llm(client: OpenAI, messages: list, available_functions: dict,
+def call_llm(messages: list, available_functions: dict,
              event_log: EventLog, session_id: str, tool_profile:str, gate, turn_start=None) -> str:
     """Run the model until it answers, executing tool calls along the way.
 
@@ -100,12 +104,12 @@ def call_llm(client: OpenAI, messages: list, available_functions: dict,
             logger.info("TRIM dropped %d old messages, cleared %d tool outputs, (~%d tokens sent)", dropped, cleared, estimate)
         
         try:
-            response = client.chat.completions.create(
+            response = providers.complete(
                 model=MODEL_NAME,
                 messages=to_send,
                 tools=selected_tools,
             )
-        except openai.APIStatusError as exc:
+        except Exception as exc:
             # The whole completion was rejected, so there is no message to
             # append and no tool call to answer. Give the model the reason and
             # let it try again; MAX_STEPS bounds the retries.
@@ -118,7 +122,7 @@ def call_llm(client: OpenAI, messages: list, available_functions: dict,
                 raise RequestTooLarge(kind, detail) from exc
 
             #401, 429, 5xx: agent.py handles these:
-            if not isinstance(exc, openai.BadRequestError):
+            if not isinstance(exc, providers.BadRequestError):
                 raise
 
             #400 about the models' tool calls

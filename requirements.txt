@@ -4,3 +4,4 @@ python-dotenv==1.2.1
 httpx==0.28.1
 prompt_toolkit==3.0.52
 dotenv
+litellm
