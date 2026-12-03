@@ -2,6 +2,7 @@ import logging
 import os
 import signal
 import subprocess
+from pathlib import Path
 
 from agent_config import READ_MAX_CHARS, ROOT  # READ_MAX_CHARS comes from .env
 
@@ -31,9 +32,34 @@ def safe_path(p):
         raise ValueError(f"path outside workspace {p}")
     return full
 
-def list_dir(path):
-    full = safe_path(path.strip())
-    return '\n'.join(os.listdir(full))
+def list_dir(path = '.'):
+    full = Path(safe_path(path.strip()))
+
+    if not os.path.exists(full):
+        return f"error: path {full} doesn't exist"
+
+    if full.is_file():
+        return f"error: {path} is a file not a folder. either use read_file or grep on it"
+
+    try:
+        result = subprocess.run(["find", full, "-maxdepth", "2", "-not", "-path", "*/.*"],
+                                capture_output=True, text=True, timeout=10)
+    except subprocess.TimeoutExpired:
+         return f"error: listing {path} took too long. Call list_dir on a smaller subfolder."
+
+    if result.returncode != 0 :
+        return f"error: {result.stderr.strip()}"
+
+    lines = []
+    for line in sorted(result.stdout.splitlines()):
+        if line == str(full):
+            continue                                        # find also prints the folder itself
+        name = os.path.relpath(line, ROOT)                  # shop/cart.py, not /Users/.../shop/cart.py
+        if os.path.isdir(line):
+            name += "/"
+        lines.append(name)
+
+    return "\n".join(lines) or "(empty folder)"
 
 def write_file(file_name, text):
 
@@ -116,12 +142,28 @@ def edit_file(file_name, old, new, multiple_replace = False):
 
     if count > 1 and not multiple_replace: 
         return f"error: text matches {count} time. Include more surrounding texts so it matches exactly once"
-   
-    full = safe_path(file_name)
+
+    #get the line number where content is
+    position = content.index(old)
+
+    start = content.count("\n", 0, position) + 1 #the position which old starts from
+
+    #replace and write the file
+    content = content.replace(old, new)
     with open(full, 'w') as file:
-        file.write(content.replace(old, new))
+        file.write(content)
     remember(full)
-    return "ok"
+
+    #get the snippet - start - 4 ---> start + new_lines in new + 4 -1
+    new_lines = new.count("\n") + 1
+    lines = content.splitlines()
+
+    first = max(1, start - 4)
+    last = min(len(lines), start + new_lines - 1 + 4)
+    snippet = [f"{n:6}  {lines[n - 1]}" for n in range(first, last + 1)]
+
+    return (f"ok: {file_name} edited. The lines around the change now (line numbers are not part of the file): \n"+ "\n".join(snippet))
+
 
 #The only environment variables shell command get. Everything else including API kets loaded from the .env is left out
 SHELL_ENV_KEYS = ("PATH", "HOME", "USER", "LANG", "LC_ALL", "TERM", "TMPDIR", "SHELL")
