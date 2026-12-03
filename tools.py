@@ -29,11 +29,25 @@ LIST_TOOL = {
     "type" : "function",
     "function" : {
         "name" : "list_dir",
-        "description" : "List all the files present in the workspace",
+        "description" : (
+            "List the files and folders inside one folder, up to 2 levels deep: the "
+            "folder itself and the contents of its subfolders. Folders end with '/'. "
+            "Paths are relative to the workspace root (e.g. shop/cart.py), so you can "
+            "pass them straight to read_file. Hidden items like .git are skipped. "
+            "Use it only when you do not know where a file is and the user did not "
+            "name it. If the user named a file, like shop/cart.py, call read_file on "
+            "that path directly. To find where a function, class or text is, use "
+            "grep instead: it searches every folder in one call."
+        ),
         "parameters" : {
             "type" : "object",
-            "properties" : {"path" : {"type" : "string", "description": "Directory path relative to workspace (use \".\" for root)"}},
-            "required" : ["path"],
+            "properties" : {
+                "path" : {
+                    "type" : "string",
+                    "description": "Folder relative to the workspace root, e.g. \"shop\". Default: \".\" (the whole workspace)"
+                }
+            },
+            "required" : [],
             "additionalProperties": False
         }
     }
@@ -76,13 +90,29 @@ EDIT_TOOL = {
     "type" : "function",
         "function" : {
             "name" : "edit_file",
-            "description" : "Edit an already existing file. Use the fewest lines that match exactly once, usually 1 to 5. Never paste the whole file. To add code at the end, use the last line of the file as old and include it again in new, followed by the new code",
+            "description" : (
+                "Replace one piece of text in an existing file with new text. "
+                "Copy old exactly from a read_file result, including spaces and "
+                "indentation; never copy it from grep output (grep adds file names "
+                "and line numbers that are not in the file). Use the fewest lines "
+                "that match exactly once, usually 1 to 5; never paste the whole file. "
+                "To delete code, use an empty new. To add code at the end of a file, "
+                "use the last line as old and repeat it in new, followed by the new code. "
+                "On success it returns the changed lines with 4 lines around them, "
+                "numbered: that is the file as it is now, so you do not need to read "
+                "the file again to check the edit. The numbers are not part of the file. "
+                "If old is not found or matches more than once, it returns an error and "
+                "changes nothing: read the file again and copy old exactly."
+            ),
             "parameters" : {
                 "type" : "object",
                 "properties" : {
-                    "file_name" : {"type" : "string"},
-                    "old" : {"type":"string"},
-                    "new" : {"type" : "string"}
+                    "file_name" : {"type" : "string",
+                                   "description": "Path relative to the workspace root, e.g. \"shop/cart.py\""},
+                    "old" : {"type":"string",
+                             "description": "The exact text to replace; must appear exactly once in the file"},
+                    "new" : {"type" : "string",
+                             "description": "The text to put in its place; empty to delete old"}
                 },
                 "required" : ["file_name", "old", "new"],
                 "additionalProperties" : False
@@ -132,7 +162,7 @@ GREP_TOOL = {
         "name": "grep",
         "description": (
             "Search file contents in the workspace with an extended regular expression "
-            "(use [0-9], not \\d). Use it instead of reading whole files to find where "
+            "(use [0-9], not \\d). Grep searches contents inside a file not file names. To see which files exist, use list_dir.  Use it instead of reading whole files to find where "
             "something is defined or used. To find a definition, search \"def name\" or "
             "\"class name\" with file_glob \"*.py\" and context 2: the result usually "
             "answers 'where is X?' on its own, with no read_file needed. Use a specific "
