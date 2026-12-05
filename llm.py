@@ -23,7 +23,7 @@ from tools import (
 logger = logging.getLogger(__name__)
 
 MAX_STEPS = 20
-MODEL_NAME = os.environ["GROQ_MODEL_NAME"]
+MODEL_NAME = os.environ["GEMINI_MODEL_NAME"]
 
 TOOLS = [READ_TOOL, LIST_TOOL, WRITE_TOOL, SHELL_TOOL, EDIT_TOOL, TODO_TOOL, GREP_TOOL]
 
@@ -39,6 +39,13 @@ class RequestTooLarge(Exception):
         self.kind = kind #rate_limit_tokens or context_length
         self.detail = detail
 
+
+class RepeatedRejection(Exception):
+    """The API rejected the same malformed tool call twice in a row
+    
+    Feeding the error back didnt help so retrying would only repeat it. The turn is stopped instead of using up MAX_STEPS"""
+
+
 def get_tools_for_profile(profile):
     if profile not in TOOL_PROFILES:
         raise ValueError(f"Unknown tool profile: {profile}")
@@ -49,6 +56,20 @@ def get_tools_for_profile(profile):
         tool for tool in TOOLS
         if tool["function"]["name"] in allowed
     ]
+
+
+def fix_tool_name(name, available_functions):
+    """"repo_browser.list_dir" -> "list_dir" when the part after the last dot is a real tool.
+
+    gpt-oss sometimes puts a made-up prefix in front of a real tool name, usually
+    right after a search that found nothing. Anything else is returned unchanged
+    (a truly unknown name still gets the "unknown tool" error). The fixed name goes
+    through the same profile check and permission gate as any other call.
+    """
+    if name in available_functions or "." not in name:
+        return name
+    short = name.rsplit(".", 1)[1]
+    return short if short in available_functions else name
 
 
 def too_large_kind(exc):
@@ -85,6 +106,8 @@ def call_llm(messages: list, available_functions: dict,
 
     allowed_tools = TOOL_PROFILES[tool_profile]
     selected_tools = get_tools_for_profile(tool_profile)
+
+    last_rejection = None
 
     for step in range(MAX_STEPS):
 
@@ -127,6 +150,12 @@ def call_llm(messages: list, available_functions: dict,
 
             #400 about the models' tool calls
             logger.warning("API rejected the request (step %d): %s", step, detail)
+
+            if detail == last_rejection:
+                raise RepeatedRejection(detail) from exc
+
+            last_rejection = detail
+
             messages.append({
                 "role": "user",
                 "content": (
@@ -138,9 +167,12 @@ def call_llm(messages: list, available_functions: dict,
             })
             continue
 
+        last_rejection = None
+
         logger.info(
-            "MODEL call: estimated = %d prompt_tokens = %d completion_tokens = %d",
-            estimate, 
+            "MODEL call: model=%s estimated = %d prompt_tokens = %d completion_tokens = %d",
+            MODEL_NAME,          # the name actually sent (line 131), not the one agent.py prints
+            estimate,
             response.usage.prompt_tokens,
             response.usage.completion_tokens,
         )
@@ -160,11 +192,17 @@ def call_llm(messages: list, available_functions: dict,
             return msg.content or ""
 
         # Assistant message carrying the tool_calls, required by the API.
-        messages.append(msg.model_dump(exclude_none=True))
+        # Prefixed tool names are fixed here too, so the history shows the tool that ran.
+        assistant = msg.model_dump(exclude_none=True)
+        for call in assistant.get("tool_calls", []):
+            call["function"]["name"] = fix_tool_name(call["function"]["name"], available_functions)
+        messages.append(assistant)
 
         for tool_call in msg.tool_calls:
             started = time.monotonic()
-            name = tool_call.function.name
+            name = fix_tool_name(tool_call.function.name, available_functions)
+            if name != tool_call.function.name:
+                logger.info("TOOL name fixed: %s -> %s", tool_call.function.name, name)
             raw_args = tool_call.function.arguments
 
             try:
@@ -188,13 +226,13 @@ def call_llm(messages: list, available_functions: dict,
                     "error: tool arguments must be a JSON object; got "
                     f"{raw_args!r}"
                 )
+            elif name not in available_functions:
+                result = f"error: unknown tool '{name}'."
             elif name not in allowed_tools:
                 result = (
                     f"error: tool '{name}' is not available "
                     f"under the current {tool_profile} profile."
                 )
-            elif name not in available_functions:
-                result = f"error: unknown tool '{name}'."
             else:
                 verdict = gate.check(name, args) #function name and args
 
