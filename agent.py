@@ -1,4 +1,5 @@
 import logging
+import os
 import sys
 import time
 import traceback
@@ -24,7 +25,7 @@ from events.todos import CANCELLED, TERMINAL, TodoStore, latest_todos, resume_no
 from events.types import MessageEvent
 from events.utils import abort_turn
 from grep_tool import grep
-from llm import RequestTooLarge, call_llm
+from llm import RepeatedRejection, RequestTooLarge, call_llm
 from log_context import ContextFilter, reset_turn, set_session, set_turn
 from parseArgs import parse_args
 from permissions.approver import build_gate
@@ -32,6 +33,7 @@ from permissions.gate import Gate
 from utils import (
     change_report,
     edit_file,
+    forget_recent_reads,
     initialize_git,
     list_dir,
     read_file,
@@ -83,15 +85,19 @@ def plan_state(todo_store):
 
 
 def run_turn(messages, start_id, checkpoint, event_log,project_dir, session_id, todo_store, tool_profile, gate: Gate):
-    """Run the model on the current messages. On failure, undo the turn and record it."""
+    """Run the model on the current messages. On failure, undo the turn and record it.
+
+    Returns True if the turn finished, False if it was aborted.
+    """
 
     turn_token = set_turn(start_id)
     before = snapshot()
     logger.info("CHANGES before = %s", before)
     plan_before = plan_state(todo_store)
     nudge_at = None          # position of the temporary nudge message, if any
+    finished = False         # set to True only when the model gave its final answer
 
-
+    forget_recent_reads()
     try:
         for attempt in range(MAX_TODO_NUDGES + 1):
             reply = call_llm( messages, available_functions, event_log=event_log, session_id = session_id, tool_profile = tool_profile, gate=gate, turn_start=checkpoint)
@@ -109,6 +115,7 @@ def run_turn(messages, start_id, checkpoint, event_log,project_dir, session_id, 
                 if plan_open:
                     print("\nNote: the todo list is still unfinished:\n"
                           + todo_store.render())
+                finished = True
                 break
 
             logger.info("TODO nudge %d/%d", attempt + 1, MAX_TODO_NUDGES)
@@ -143,6 +150,11 @@ def run_turn(messages, start_id, checkpoint, event_log,project_dir, session_id, 
         logger.exception("Could not reach the API")
         print("Network failure after retries. Check the connection and try again")
         abort_turn(messages, checkpoint, start_id, event_log, e, project_dir, session_id)
+    except RepeatedRejection as e:
+        logger.warning("turn aborted, the same tool call was rejected twice")
+        print("The model kept sending the same malformed tool call, so the turn was stopped. "
+              "Try again, or rephrase the request.")
+        abort_turn(messages, checkpoint, start_id, event_log, e, project_dir, session_id)
     except Exception as e:
         logger.exception("turn failed")
         traceback.print_exc()
@@ -155,6 +167,7 @@ def run_turn(messages, start_id, checkpoint, event_log,project_dir, session_id, 
             if report:
                 print(report)
         reset_turn(turn_token) #reset the turn
+    return finished
 
 def last_user_event_id(events_path):
     """Return the id of the most recent user message in the event file."""
@@ -302,11 +315,12 @@ def run_agent(session_id, events_path, project_dir, gate, tool_profile, one_shot
             "content": user_input
         })
 
-        run_turn(messages, user_event.id, checkpoint, event_log, project_dir, session_id, todo_store, tool_profile, gate)
+        finished = run_turn(messages, user_event.id, checkpoint, event_log, project_dir, session_id, todo_store, tool_profile, gate)
         restore_system_prompt(messages, todo_store)
 
         if one_shot:
-            break
+            return finished
+    return True
 
 
 if __name__ == "__main__":
@@ -325,4 +339,10 @@ if __name__ == "__main__":
     #build the gate
     gate = build_gate(args)
 
-    run_agent(session_id, events_path=events_path, project_dir=DATA_DIR, tool_profile=args.profile, one_shot_prompt=args.prompt, gate=gate)
+    MODEL_NAME = os.environ["GEMINI_MODEL_NAME"]
+    providers.check_model(MODEL_NAME)
+    print(f'Using model {MODEL_NAME}')
+
+    finished = run_agent(session_id, events_path=events_path, project_dir=DATA_DIR, tool_profile=args.profile, one_shot_prompt=args.prompt, gate=gate)
+    if not finished:
+        sys.exit(1)     # the turn was aborted (rate limit, network, ...): see the turn_aborted event
