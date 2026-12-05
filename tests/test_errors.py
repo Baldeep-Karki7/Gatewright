@@ -3,13 +3,14 @@
 Run from the repo root: venv/bin/python -m tests.test_errors
 
 Fakes providers.complete so every error path runs without a network call.
-The errors are built the way litellm raises them for Groq.
+The errors are built exactly the way the OpenAI SDK raises them for a Groq response.
 """
 import types
 import unittest
 from unittest import mock
 
-import litellm
+import httpx
+import openai
 
 import agent
 import llm
@@ -33,24 +34,17 @@ BODY_429 = {"error": {"message": "Rate limit reached", "type": "tokens",
 
 
 def api_error(status, body):
-    """Build the exception litellm raises for this Groq response.
+    """Build the exception the OpenAI SDK raises for this Groq response.
 
-    Mirrors litellm's exception mapping (exception_mapping_utils.py):
-    - "Request too large" (Groq's 413) becomes RateLimitError (status 429)
-    - a recognised context overflow becomes ContextWindowExceededError
-    - any other 400 becomes BadRequestError
-    - 429 becomes RateLimitError
+    Uses the SDK's own status-to-exception mapping (_make_status_error), so:
+    - 413 (Groq: "Request too large") stays an APIStatusError with status 413
+    - 400 becomes BadRequestError, 429 becomes RateLimitError
+    - e.code is the body's "code" (e.g. context_length_exceeded)
     """
-    err = body["error"]
-    msg = f"GroqException - {err['message']}"
-    kw = dict(model="openai/gpt-oss-20b", llm_provider="groq")
-    if "Request too large" in err["message"]:
-        return litellm.RateLimitError(message=f"RateLimitError: {msg}", body=err, **kw)
-    if status == 429:
-        return litellm.RateLimitError(message=msg, body=err, **kw)
-    if "maximum context length" in err["message"]:
-        return litellm.ContextWindowExceededError(message=msg, body=err, **kw)
-    return litellm.BadRequestError(message=msg, body=err, **kw)
+    request = httpx.Request("POST", "https://api.groq.com/openai/v1/chat/completions")
+    response = httpx.Response(status, request=request, json=body)
+    client = openai.OpenAI(api_key="dummy", base_url="https://api.groq.com/openai/v1")
+    return client._make_status_error(f"Error code: {status} - {body}", body=body, response=response)
 
 
 def ok_response(text="done"):
@@ -133,7 +127,7 @@ class CallLlmTests(unittest.TestCase):
 
     def test_429_is_re_raised_unchanged(self):
         fake = FakeComplete(api_error(429, BODY_429))
-        with self.assertRaises(litellm.RateLimitError):
+        with self.assertRaises(openai.RateLimitError):
             run_call_llm(fake, [{"role": "user", "content": "hi"}])
         self.assertEqual(fake.calls, 1)
 

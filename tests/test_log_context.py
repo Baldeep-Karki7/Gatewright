@@ -2,7 +2,7 @@
 
 Runs a real one-shot session (run_agent) in a temporary project folder with a
 fake providers.complete, captures log lines through agent.py's own filter and format,
-and checks the ids on lines from our modules and from httpx/providers.
+and checks the ids on lines from our modules and from httpx/the OpenAI SDK.
 
 Run from the repo root: venv/bin/python -m tests.test_log_context
 """
@@ -36,16 +36,16 @@ def tool_call_msg():
 
 
 class FakeComplete:
-    """Logs like the real call does (httpx request, providers retry), then
+    """Logs like the real call does (httpx request, OpenAI SDK retry), then
     replies: tool call, then answer."""
     def __init__(self, fail=False):
         self.fail = fail
         self.replies = [tool_call_msg(), types.SimpleNamespace(content="done", tool_calls=None)]
 
     def __call__(self, model, messages, tools):
-        # litellm sets the httpx logger to WARNING, so only warnings reach agent.log
-        logging.getLogger("httpx").warning("HTTP Request: POST /chat/completions \"HTTP/1.1 429 Too Many Requests\"")
-        logging.getLogger("providers").warning("Retrying in 2s after RateLimitError")
+        # the lines the OpenAI SDK writes on a 429 (httpx, then the SDK's own retry)
+        logging.getLogger("httpx").info('HTTP Request: POST /chat/completions "HTTP/1.1 429 Too Many Requests"')
+        logging.getLogger("openai._base_client").info("Retrying request to /chat/completions in 2.000000 seconds")
         if self.fail:
             raise RuntimeError("boom")
         return types.SimpleNamespace(
@@ -115,7 +115,7 @@ class LogContextTests(unittest.TestCase):
             self.assertEqual(session, session_id)
             self.assertEqual(turn, user_id, f"{name}: {msg}")
         names = {l[2] for l in turn_lines}
-        for expected in ("httpx", "providers", "llm", "agent"):
+        for expected in ("httpx", "openai._base_client", "llm", "agent"):
             self.assertIn(expected, names, f"no tagged line from {expected}")
         self.assertTrue(any("TOOL name=list_dir" in l[3] for l in turn_lines))
 

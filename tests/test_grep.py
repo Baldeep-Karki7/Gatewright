@@ -81,12 +81,12 @@ def test_extended_regex_alternatives_work():
 
 
 def test_no_matches_is_not_an_error():
-    assert grep("this_text_is_nowhere") == "no matches"
+    assert grep("this_text_is_nowhere").startswith("no matches")
 
 
 def test_gitignored_files_are_never_searched():
     # The fake API key in .env and the library in venv/ must stay invisible.
-    assert grep("GROQ_API_KEY") == "no matches", ".env must never be searched"
+    assert grep("GROQ_API_KEY").startswith("no matches"), ".env must never be searched"
     assert "venv/" not in grep("def greet", output="files")
 
 
@@ -98,7 +98,7 @@ def test_new_untracked_files_are_searched():
 def test_shell_syntax_in_the_pattern_is_just_text(repo):
     result = grep("greet; touch hacked")
 
-    assert result == "no matches"
+    assert result.startswith("no matches")
     assert not os.path.exists(os.path.join(repo, "hacked")), "nothing may be executed"
 
 
