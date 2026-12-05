@@ -287,7 +287,8 @@ Tests show the full rule behaviour (`tests/test_policy.py`).
 | Tool | Arguments | Permission category |
 |---|---|---|
 | `read_file` | `file_name`, optional `offset`, `limit` | read (always allowed) |
-| `list_dir` | `path` | read (always allowed) |
+| `list_dir` | optional `path` | read (always allowed) |
+| `grep` | `pattern`, optional `path`, `file_glob`, `ignore_case`, `output`, `context` | read (always allowed) |
 | `write_file` | `file_name`, `text` | edit |
 | `edit_file` | `file_name`, `old`, `new` | edit |
 | `run_shell` | `command` | shell |
@@ -300,7 +301,34 @@ File paths are confined to the directory the harness is started from by
 `HARNESS_READ_MAX_CHARS` characters; lines longer than 2,000 characters (minified files)
 are cut. Text is returned exactly as stored, so it can be copied into `edit_file`. When
 anything was left out the result ends with a note such as
-`[truncated: showing lines 1-1710 of 5000. Call read_file again with offset=1711 to see more]`.
+`[truncated: showing lines 1-1710 of 5000. the file continues at offset=1711 if you need more]`.
+
+**`read_file` does not resend lines already sent in this turn.** If the requested lines
+are all inside the previous read of the same file, and the file has not changed since,
+the result is a short `[unchanged: you already read lines 1-9 of calc.py in this turn ...]`
+note instead of the text. It never happens twice in a row (asking again returns the
+text, in case the earlier result was trimmed away), and it resets at every new turn.
+
+**`list_dir` lists two levels deep**: the folder's files and folders, and what is inside
+those. Paths are relative to the workspace (`shop/cart.py`), folders end with `/`, and
+hidden files and folders (`.git`, `.env`) are left out.
+
+**`grep` searches file contents** (`git grep`, no shell). Gitignored files are never
+searched. `output` is `lines` (default, `path:line:text`), `files` (names only) or
+`count`; `context` adds up to 5 lines around each match. Results stop at 100 lines or
+6,000 characters. When nothing matches, the result says what was searched and that the
+search is complete, and if the pattern is actually a file name that exists, it says so
+and points to `read_file`.
+
+**`edit_file` replaces one exact piece of text.** `old` must match exactly once (extra
+blank lines at its ends are tolerated); an empty `new` deletes the text. On success it
+returns the changed lines with 4 lines before and after, numbered, so the model does not
+need to read the file again to check the edit. When `old` is not found, the error says
+whether at least its first line exists (usually a sign of wrong indentation).
+
+**Tool names are forgiving about one known model habit.** Some models (notably
+gpt-oss) call `repo_browser.read_file` instead of `read_file`. When the part after the
+last dot is a real tool, the harness uses it and logs `TOOL name fixed: ...`.
 
 **`run_shell`** runs with a 30-second timeout and output capped at 5,000 characters per
 stream. Commands get a **minimal environment** (`PATH`, `HOME`, `USER`, `LANG`,
@@ -335,11 +363,18 @@ API errors are handled by kind:
 | 413 (tokens) | One request is larger than the per-minute token limit | Aborts the turn with a clear message; no retry |
 | 400 context length | Larger than the model's context window | Aborts the turn with a clear message; no retry |
 | 400 other | The model produced a bad tool call | Tells the model why and lets it retry (up to 20 steps) |
+| The same 400 twice in a row | The model is repeating the same bad call, or the request itself is wrong | Stops the turn ("the model kept sending the same malformed tool call") instead of looping |
+| 404 | The model name does not exist at this provider | Aborts the turn; the provider's message is in `agent.log` |
 | 429 | Per-minute budget used up | The SDK waits as long as the provider says and retries (4 times) |
 | 401 / network | Bad key, or no connection | Aborts the turn with a clear message |
 
 An aborted turn is rolled back: its messages are removed from the conversation and a
 `turn_aborted` event is written, so the next message starts from a clean state.
+
+Providers do not all use the same codes. Gemini, for example, answers a bad API key with
+**400** `Please pass a valid API key`, not 401, so it shows up as "the same 400 twice"
+above. When a turn stops for no visible reason, `grep WARNING agent.log` shows the
+provider's own message.
 
 ---
 
@@ -448,6 +483,20 @@ One file:
 ./venv/bin/python -m pytest tests/test_context.py -v
 ```
 
+One test file per tool:
+
+| File | Covers |
+|---|---|
+| `test_read_file.py` | Paging, character cap, long lines, the `[unchanged]` note for lines already sent |
+| `test_write_file.py` | New files; an existing file only after it was read, and not if it changed since |
+| `test_edit_file.py` | Exact match, not-found hints, several matches, deletion, the numbered snippet |
+| `test_list_dir.py` | Two levels deep, relative paths, hidden files left out, errors |
+| `test_grep.py` | Patterns, globs, output modes, gitignored files, shell syntax is just text |
+| `test_run_shell.py` | Timeout, output caps, process cleanup |
+| `test_todo_active.py` | Exactly one item in progress while work remains |
+
+And the rest of the harness:
+
 | File | Covers |
 |---|---|
 | `test_rules.py`, `test_modes.py`, `test_policy.py`, `test_gate.py` | Permission rules, modes, precedence, fail-closed gate |
@@ -459,13 +508,11 @@ One file:
 | `test_rotation.py` | Log rotation, file count and size limits |
 | `test_shell_env.py` | Shell commands cannot see API keys |
 
-The tests never call the API: they use fake clients, so they run offline and need no
-real key. `agent.py`/`llm.py` read `GROQ_API_KEY` and `GROQ_MODEL_NAME` at import, so
-without a `.env` set dummy values:
+Shared helpers for the file-tool tests (a temporary workspace, `make_file`, ...) are in
+`tests/conftest.py`. Every file test runs in its own temporary folder, never in the repo.
 
-```bash
-GROQ_API_KEY=dummy GROQ_MODEL_NAME=dummy ./venv/bin/python -m pytest -q
-```
+The tests never call the API: they use fake clients, so they run offline and need no
+`.env` and no real key.
 
 Tracebacks printed during the run (`RuntimeError: approver crashed`,
 `RuntimeError: boom`) are expected: those tests check that failures are handled.
@@ -477,9 +524,90 @@ only depend on files that are committed; to check that locally before pushing:
 
 ```bash
 git clone . /tmp/harness-ci-check && cd /tmp/harness-ci-check
-GROQ_API_KEY=dummy GROQ_MODEL_NAME=dummy ~/Desktop/harness/venv/bin/python -m pytest -q
+~/Desktop/harness/venv/bin/python -m pytest -q
 cd - && rm -rf /tmp/harness-ci-check
 ```
+
+---
+
+## Evals
+
+Unit tests check each piece. Evals check whether a **real model** can use the harness
+to finish real tasks. They live in `evals/`.
+
+### Trajectory evals (`evals/trajectory/`)
+
+16 small tasks (`dataset.jsonl`), each on its own tiny fixture project: find and fix a
+bug, rename a function across three files, look something up in a big file, plan with
+`todo_write` and make two edits, answer "is there any code that writes a file?", and so
+on. See `evals/trajectory/README.md` for the full list.
+
+Each item is graded **only on the outcome**:
+
+- `test`: a Python check run on the files the agent left (e.g. `multiply(3, 4) == 12`)
+- `expect` / `expect_regex`: words the final answer must contain
+- `unchanged`: files that must not be touched
+
+The **tool flow** is not graded, it is shown: each item has a designed flow (the ideal
+sequence of tool calls), and the report puts it next to what the model actually did.
+That makes wasted calls, wrong tool choices and skipped steps visible without failing
+an item that got the right result another way.
+
+A result is `PASS`, `FAIL`, or `ABORTED` (the turn never finished: a rate limit, a daily
+quota, a request too large). Aborted items are counted separately, not as failures.
+
+### Running them
+
+```bash
+# all items (the model is the one configured in .env)
+caffeinate -i ./venv/bin/python evals/trajectory/run.py --name gemini_flash_lite_all_1
+
+# only some items
+./venv/bin/python evals/trajectory/run.py --name my_check \
+  --item traj_06_todo_add_two_functions --item traj_07_edit_then_count
+
+# grade the newest run and add it to evals/RESULTS.md
+./venv/bin/python evals/trajectory/check.py
+```
+
+- `--name` names the run folder (`evals/trajectory/runs/<name>/`); use the model and
+  the change being tested, e.g. `120b_grep_result_1`.
+- `--pause` (default 30 s) waits between items so one item's rate limit does not spill
+  into the next. Lower it for providers with high limits; raise it for free tiers
+  (Gemini's free tier allows 15 requests per minute).
+- Shell commands are refused (batch mode), and each item runs in a fresh temporary copy
+  of its fixture, so the repo is never touched.
+- A daily quota stops the run early; the items not run are listed.
+- `caffeinate -i` (macOS) keeps the machine awake during long runs.
+
+Each run folder keeps everything needed to look at it later: per item the
+`events.jsonl` transcript, the `agent.log`, the workspace as the agent left it, and a
+`run.json` with the status, the tool sequence and the **model that actually ran** (read
+from the `MODEL call: model=...` lines in `agent.log`). `check.py` writes `report.json`
+and adds a section to `evals/RESULTS.md` with the summary, a per-item table (calls,
+tokens, time, time spent waiting on rate limits, why it failed) and the designed vs
+actual flows. `evals/calculate_cost.py` and `evals/calculate_speed.py` do the token and
+time sums from `agent.log`.
+
+### What the evals have shown so far
+
+- **Models differ more in following process rules than in tool mechanics.** On
+  traj_06 ("use todo_write to plan this, then do it"), gpt-oss-120b wrote the plan first
+  in 0 of 4 runs (it wrote the list at the end, all items already done), Qwen in 1 of 3,
+  Nemotron 3 Ultra in 3 of 3, and Gemini 3.5 Flash-Lite in 4 of 4. Every run that
+  finished produced correct code.
+- **Gemini 3.5 Flash-Lite, all 16 items:** 12 passed; of the other 4, one was a real
+  miss (traj_02: it answered without opening the file the function was in), one a
+  too-strict test, and two aborted on settings (the context budget and the free tier's
+  per-minute limit) and passed when re-run.
+- **On Groq's on-demand tier, 85-90% of a run was spent waiting on rate limits**
+  (8,000 tokens per minute), which is why run times are recorded next to the time spent
+  waiting.
+- Several tool changes came straight from eval traces: `list_dir` going two levels deep,
+  the edit snippet, the `[unchanged]` read note, the clearer grep messages and the tool
+  name fix.
+
+Every run's numbers are in `evals/RESULTS.md`.
 
 ---
 
