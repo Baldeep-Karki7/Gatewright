@@ -13,6 +13,7 @@ READ_MAX_LINE_CHARS = 2000 # longer lines (minified files) are cut
 SHELL_TIMEOUT = 30
 
 _seen = {}
+_reads = {}
 
 def _mtime(full):
     return os.stat(full).st_mtime_ns
@@ -24,7 +25,10 @@ def remember(full):
 def forget_reads():
     #forget everything the model has seen for tests
     _seen.clear()
+    _reads.clear()
 
+def forget_recent_reads():
+    _reads.clear()
 
 def safe_path(p):
     full = os.path.realpath(os.path.join(ROOT, p))
@@ -89,6 +93,7 @@ def read_file(file_name, offset=1, limit=READ_MAX_LINES):
     limit = max(1, min(int(limit), READ_MAX_LINES))
 
     full = safe_path(file_name)
+
     with open(full, 'r') as file:
         lines = file.readlines()
     remember(full)
@@ -98,6 +103,16 @@ def read_file(file_name, offset=1, limit=READ_MAX_LINES):
         return "[empty file]"
     if offset > total:
         return f"error: offset {offset} is past the end of the file ({total} lines)"
+
+    #lines already sent in this turn, file unchanged since: don't send them again
+    want_end = min(offset + limit - 1, total)     #the last line this read would return
+    seen = _reads.get(full)                       #(mtime, first line, last line) of the last read
+    if seen and seen[0] == _mtime(full) and seen[1] <= offset and want_end <= seen[2]:
+        del _reads[full]        #never block twice: asking again gets the real text
+        return (f"[unchanged: you already read lines {seen[1]}-{seen[2]} of {file_name} in this turn "
+                f"and the file has not changed since. Use that earlier result instead of reading it "
+                f"again. If you no longer have it, call read_file again with the same arguments "
+                f"and you will get the full text.]")
 
     out, size, cut_lines = [], 0, False
     end = offset - 1
@@ -120,6 +135,8 @@ def read_file(file_name, offset=1, limit=READ_MAX_LINES):
         notes.append("some long lines were cut")
     if notes:
         text += f"\n[truncated: {'; '.join(notes)}]"
+
+    _reads[full] = (_mtime(full), offset, end)     #only a read that worked is remembered
     return text
     
 def edit_file(file_name, old, new, multiple_replace = False):
@@ -155,7 +172,7 @@ def edit_file(file_name, old, new, multiple_replace = False):
     remember(full)
 
     #get the snippet - start - 4 ---> start + new_lines in new + 4 -1
-    new_lines = new.count("\n") + 1
+    new_lines = max(1, len(new.splitlines()))   #"a\nb\n" is 2 lines, not 3; "" (a deletion) is 1
     lines = content.splitlines()
 
     first = max(1, start - 4)
