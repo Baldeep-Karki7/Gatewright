@@ -23,7 +23,9 @@ from tools import (
 logger = logging.getLogger(__name__)
 
 MAX_STEPS = 20
-MODEL_NAME = os.environ["GEMINI_MODEL_NAME"]
+#.get: importing llm must work without a model set (tests, CI). agent.py's
+#providers.check_model() stops the real run with a clear message if it is empty.
+MODEL_NAME = os.environ.get("GEMINI_MODEL_NAME", "")
 
 TOOLS = [READ_TOOL, LIST_TOOL, WRITE_TOOL, SHELL_TOOL, EDIT_TOOL, TODO_TOOL, GREP_TOOL]
 
