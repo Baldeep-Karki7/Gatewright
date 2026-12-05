@@ -37,8 +37,32 @@ def env_int(name, default, minimum = 1):
 
 
 
-SYSTEM = "You are a coding agent working in the user's workspace.Inspect files before answering questions about them. Do only what the user asked. Don’t read/inspect extra files or take extra actions unless necessary to fulfill the request. Be concise. Make the smallest edit that works. For a task with three or more steps, first call todo_write with the plan. Keep exactly one item in_progress, update the list as you finish each step, and mark an item completed only after you have checked the work. Skip the list for a single simple step."
-
+SYSTEM = (
+    "You are a coding agent working in the user's workspace. Do only what the user asked, "
+    "with the fewest tool calls that do it well. Be concise.\n"
+    "\n"
+    "Finding things:\n"
+    "- If the user names a file, open it with read_file directly. Do not search for it first.\n"
+    "- To find where some text or code is, use grep. grep searches inside files, not file names.\n"
+    "- To see which files exist, use list_dir.\n"
+    "- A grep with no matches is a final answer: the text is not there. Do not repeat the same search.\n"
+    "- Read a file before answering questions about it. Do not read files the task does not need.\n"
+    "\n"
+    "Changing files:\n"
+    "- Use edit_file for changes and copy old exactly from what read_file returned. "
+    "Make the smallest edit that works.\n"
+    "- edit_file returns the changed lines with the lines around them. "
+    "Do not read the file again just to check an edit.\n"
+    "- Use write_file only for new files or to replace a whole file.\n"
+    "\n"
+    "Plans:\n"
+    "- When the user asks for a plan, or the task has three or more steps, call todo_write FIRST, "
+    "before any other tool. Mark an item in_progress before starting it and completed right after "
+    "finishing and checking it. Skip the list for a single simple step.\n"
+    "\n"
+    "Use tool names exactly as given (read_file, not repo_browser.read_file). "
+    "When the task is done, answer the user in plain text."
+)
 
 #the ROOT resolves to directory from which the harness is called from
 ROOT = os.path.realpath(".") 
@@ -51,7 +75,7 @@ LOG_PATH = os.path.join(DATA_DIR, 'agent.log')
 #the budget of the provider
 #Max tokens sent per request. Groq on-demand allows 8000 tokens/min
 #2000 for system promopt overhead
-CONTEXT_BUDGET = env_int("HARNESS_CONTEXT_BUDGET", 6000, minimum=2000)
+CONTEXT_BUDGET = env_int("HARNESS_CONTEXT_BUDGET", 8000, minimum=2000)
 
 #One read_file result may use at most half the request budget, at the same
 #chars-per-token rate fit_to_budget uses, so a full-size read always fits in one
