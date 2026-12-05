@@ -40,6 +40,7 @@ def read_run(events_path):
     args = []
     failed = 0
     answer = ""
+    aborted = None      # the error, if the turn was aborted (rate limit, network, ...)
 
     with open(events_path, encoding="utf-8") as file:
         for line in file:
@@ -57,8 +58,11 @@ def read_run(events_path):
             elif event["type"] == "message" and event["source"] == "agent":
                 answer = event.get("content") or ""      # the last one wins
 
+            elif event["type"] == "turn_aborted":
+                aborted = {"error_type": event.get("error_type"), "message": event.get("message", "")}
+
     return {"tools": tools, "args": args, "failed": failed,
-            "answer": answer, "count": len(tools)}
+            "answer": answer, "count": len(tools), "aborted": aborted}
 
 
 # ---------- checks on the answer ----------
@@ -69,7 +73,7 @@ def check_answer(item, run):
     answer = run["answer"].lower()
 
     not_found = [text for text in outcome.get("expect", []) if text.lower() not in answer]
-    not_found += [rx for rx in outcome.get("expect_regex", []) if not re.search(rx, answer, re.I)]
+    not_found += [rx for rx in outcome.get("expect_regex", []) if not re.search(rx, answer, re.IGNORECASE)]
     should_not_be_there = [text for text in outcome.get("must_not_contain", []) if text.lower() in answer]
 
     return {"not_found": not_found, "should_not_be_there": should_not_be_there,
@@ -147,10 +151,19 @@ def check_item(item_dir):
     return item, run, checks, usage
 
 
+def item_result(run, checks):
+    """ABORTED if the turn did not finish (not the model's fault), else PASS or FAIL."""
+    if run and run["aborted"]:
+        return "ABORTED"
+    return "PASS" if all(c["passed"] for c in checks.values()) else "FAIL"
+
+
 def print_result(item, run, checks, usage):
     """One short block per item: the two flows, cost, time, and what failed."""
-    passed = all(c["passed"] for c in checks.values())
-    print(f"{'PASS' if passed else 'FAIL'}  {item['id']}")
+    result = item_result(run, checks)
+    print(f"{result}  {item['id']}")
+    if result == "ABORTED":
+        print(f"  aborted   {run['aborted']['error_type']}: {run['aborted']['message'][:150]}")
     if run:
         print(f"  designed  {flow(step['tool'] for step in item['reference_trajectory'])}")
         print(f"  actual    {flow(run['tools'])}")
@@ -163,12 +176,21 @@ def print_result(item, run, checks, usage):
               f" · errors {usage['error_seconds']:.1f}s)")
     else:
         print("  cost      (no agent.log saved)")
-    for name, result in checks.items():
-        if not result["passed"]:
-            details = {k: v for k, v in result.items() if k != "passed" and v}
-            print(f"  ✗ {name}: {details}")
+    if result == "ABORTED":
+        print("  (checks not counted: the turn did not finish)")
+    else:
+        for name, check in checks.items():
+            if not check["passed"]:
+                details = {k: v for k, v in check.items() if k != "passed" and v}
+                print(f"  ✗ {name}: {details}")
     print()
-    return passed
+    return result
+
+
+def counts(rows):
+    """'12 passed, 2 failed, 1 aborted'."""
+    n = {r: sum(row["result"] == r for row in rows) for r in ("PASS", "FAIL", "ABORTED")}
+    return f"{n['PASS']} passed, {n['FAIL']} failed, {n['ABORTED']} aborted"
 
 
 # ---------- the table, the report and RESULTS.md ----------
@@ -188,19 +210,20 @@ def add_up(rows):
 def table_line(name, result, usage):
     """One row of the table: item, result, calls, tokens, time, time waited."""
     if not usage:
-        return f"{name:34} {result:>6}  {'-':>5} {'-':>8} {'-':>7} {'-':>7}"
+        return f"{name:34} {result:>7}  {'-':>5} {'-':>8} {'-':>7} {'-':>7}"
     tokens = usage["prompt_tokens"] + usage["completion_tokens"]
     waited = usage["rate_limit_seconds"] + usage["error_seconds"]
-    return (f"{name:34} {result:>6}  {usage['api_calls']:>5} {tokens:>8,} "
+    return (f"{name:34} {result:>7}  {usage['api_calls']:>5} {tokens:>8,} "
             f"{usage['seconds']:>6.1f}s {waited:>6.1f}s")
 
 
 def print_table(rows, total):
-    print(f"{'item':34} {'result':>6}  {'calls':>5} {'tokens':>8} {'time':>7} {'waited':>7}")
+    print(f"{'item':34} {'result':>7}  {'calls':>5} {'tokens':>8} {'time':>7} {'waited':>7}")
     for row in rows:
-        print(table_line(row["id"], "PASS" if row["passed"] else "FAIL", row["usage"]))
+        print(table_line(row["id"], row["result"], row["usage"]))
     passed = sum(row["passed"] for row in rows)
     print(table_line("total", f"{passed}/{len(rows)}", total))
+    print(counts(rows))
 
 
 def save_report(run_dir, rows, total):
@@ -249,27 +272,39 @@ def usage_cells(usage):
             f"| {usage['seconds']:.1f}s | {usage['rate_limits']}× ({usage['rate_limit_seconds']:.0f}s)")
 
 
+def result_cell(row):
+    """PASS, **FAIL** or *ABORTED* (aborted = did not finish, not a model failure)."""
+    return {"PASS": "PASS", "FAIL": "**FAIL**", "ABORTED": "*ABORTED*"}[row["result"]]
+
+
+def why_not_passed(row):
+    """The abort reason for an aborted item, else the failed checks."""
+    if row["result"] == "ABORTED":
+        return f"aborted: {row['aborted']['error_type']}: {row['aborted']['message'][:120]}"
+    return why_failed(row["checks"])
+
+
 def results_section(run_dir, rows, total):
     """The markdown for one run: summary, one row per item, the flows, the answers."""
     passed = sum(row["passed"] for row in rows)
     tokens = total.get("prompt_tokens", 0) + total.get("completion_tokens", 0)
     lines = [
         f"\n## Run {run_dir.name}\n",
-        (f"**{passed}/{len(rows)} passed** · {tokens:,} tokens · "
+        (f"**{passed}/{len(rows)} passed** ({counts(rows)}) · {tokens:,} tokens · "
         f"{total.get('seconds', 0):.0f}s ({total.get('rate_limit_seconds', 0):.0f}s waiting on rate limits)\n"),
         "Note: \n",
         "| item | result | calls | tokens | largest request | time | rate limits | tool errors | why it failed |",
         "|---|---|---|---|---|---|---|---|---|",
     ]
     for row in rows:
-        lines.append(f"| {row['id']} | {'PASS' if row['passed'] else '**FAIL**'} | {usage_cells(row['usage'])} "
-                     f"| {row['tool_errors']} | {cell(why_failed(row['checks']))} |")
+        lines.append(f"| {row['id']} | {result_cell(row)} | {usage_cells(row['usage'])} "
+                     f"| {row['tool_errors']} | {cell(why_not_passed(row))} |")
     lines.append(f"| **total** | **{passed}/{len(rows)}** | {usage_cells(total or None)} "
                  f"| {sum(row['tool_errors'] for row in rows)} | |")
 
     lines += ["\n**Flows**\n", "| item | designed | actual | result |", "|---|---|---|---|"]
     for row in rows:
-        lines.append(f"| {row['id']} | {flow(row['designed'])} | {flow(row['actual'])} | {'PASS' if row['passed'] else '**FAIL**'} |")
+        lines.append(f"| {row['id']} | {flow(row['designed'])} | {flow(row['actual'])} | {result_cell(row)} |")
 
     return "\n".join(lines)
 
@@ -289,18 +324,22 @@ def add_to_results(run_dir, rows, total):
 
 def newest_run():
     folders = sorted(p for p in RUNS.iterdir() if p.is_dir())
-    return folders[-1]
+    modified_time = [f.stat().st_mtime for f in folders]
+    i = modified_time.index(max(modified_time))
+    return folders[i]
+
 
 
 if __name__ == "__main__":
-    run_dir = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else newest_run()
+    run_dir =  newest_run()
     print(f"checking {run_dir}\n")
 
     rows = []
     for item_dir in sorted(p for p in run_dir.iterdir() if p.is_dir()):
         item, run, checks, usage = check_item(item_dir)
-        passed = print_result(item, run, checks, usage)
-        rows.append({"id": item["id"], "passed": passed,
+        result = print_result(item, run, checks, usage)
+        rows.append({"id": item["id"], "result": result, "passed": result == "PASS",
+                     "aborted": run["aborted"] if run else None,
                      "designed": [step["tool"] for step in item["reference_trajectory"]],
                      "actual": run["tools"] if run else [],
                      "answer": run["answer"] if run else "",

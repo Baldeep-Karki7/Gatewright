@@ -5,7 +5,7 @@ Every item needs several tool calls. The checker (yours) reads the session's `ev
 
 ```
 evals/trajectory/
-├── dataset.jsonl      15 items, one JSON object per line
+├── dataset.jsonl      16 items, one JSON object per line
 ├── fixtures/<name>/   the project each item runs in (copy it to a temporary folder first)
 └── solutions/<id>/    a reference fix for every item that edits files (proves outcome.test is fair)
 ```
@@ -72,7 +72,7 @@ traj_01_find_then_fix                                   PASS
   soft: extra list_dir; todo_write was not first
 ```
 
-## The 15 items
+## The 16 items
 
 | # | Item | Fixture | What the path must show |
 |---|---|---|---|
@@ -91,6 +91,7 @@ traj_01_find_then_fix                                   PASS
 | 13 | look_up_in_big_file | big_module | answer from the middle of a long file, then search the project |
 | 14 | two_bugs_two_files | shop | edits in **two** specific files |
 | 15 | search_with_no_results | calc | a search that should find nothing; answer "no" |
+| 16 | what_is_in_docs | docs | listing a folder **is** the right tool: one `list_dir` on `docs` |
 
 Every item was validated: each `outcome.test` fails on the fixture and passes with
 `solutions/<id>/`; protected files are untouched by the solution; reference answers pass

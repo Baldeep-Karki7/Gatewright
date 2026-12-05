@@ -21,12 +21,12 @@ import glob
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
-from datetime import datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent            # evals/trajectory/
@@ -65,7 +65,8 @@ def data_dir(ws):
 def run_agent(ws, prompt):
     """Run the harness once in `ws`.
 
-    Returns (status, events_path, details): status is "ok", "crashed" or "timeout";
+    Returns (status, events_path, details): status is "ok", "crashed" or "timeout"
+    (run_item turns it into "aborted" when the session has a turn_aborted event);
     events_path is None if no session file was found.
     """
     details = {}
@@ -94,6 +95,50 @@ def tool_sequence(events_path):
     return [e["tool_name"] for e in events if e["type"] == "action"]
 
 
+def find_abort(events_path):
+    """The turn_aborted event's error, or None if the turn finished.
+
+    An aborted item did not run to the end (rate limit, network, ...): that is not
+    the model failing, so it is recorded as "aborted", not graded as a failure.
+    """
+    with open(events_path, encoding="utf-8") as file:
+        for line in file:
+            if line.strip():
+                event = json.loads(line)
+                if event["type"] == "turn_aborted":
+                    return {"error_type": event.get("error_type"), "message": event.get("message", "")}
+    return None
+
+
+def is_daily_limit(abort):
+    """True for a per-day quota (Groq "tokens per day", OpenRouter "free-models-per-day").
+
+    Waiting a few seconds never fixes it, so every item after this one would abort too.
+    """
+    text = abort["message"].lower()
+    return abort["error_type"] == "RateLimitError" and ("per day" in text or "per-day" in text)
+
+
+MODEL_IN_LOG = re.compile(r"MODEL call: model=(\S+)")
+
+
+def models_used(log_path):
+    """The model names the harness really sent, read from agent.log's MODEL call lines.
+
+    Read from the log, not from .env, so it is what ran, even if .env changed since.
+    Usually one name; [] if the model was never reached (a bad key, a 404).
+    """
+    if not os.path.exists(log_path):
+        return []
+    names = []
+    with open(log_path, encoding="utf-8") as f:
+        for line in f:
+            m = MODEL_IN_LOG.search(line)
+            if m and m.group(1) not in names:
+                names.append(m.group(1))
+    return names
+
+
 def run_item(item, out_dir):
     """Run one item and save it. Always cleans up both temporary folders."""
     ws = make_workspace(item)
@@ -108,11 +153,19 @@ def run_item(item, out_dir):
         if os.path.exists(log):
             shutil.copy(log, item_dir / "agent.log")
         tools = []
+        abort = None
         if events_path:
             shutil.copy(events_path, item_dir / "events.jsonl")
             tools = tool_sequence(events_path)
+            abort = find_abort(events_path)
+        if abort:
+            status = "aborted"
 
-        record = {"id": item["id"], "status": status, "tools": tools, **details}
+        models = models_used(log)
+        record = {"id": item["id"], "model": ", ".join(models) or "unknown",
+                  "status": status, "tools": tools, **details}
+        if abort:
+            record["aborted"] = abort
         with open(item_dir / "run.json", "w") as f:
             json.dump(record, f, indent=2)
         return record
@@ -126,13 +179,14 @@ def main():
     parser.add_argument("--item", action="append", help="run only this item id (repeatable)")
     parser.add_argument("--pause", type=int, default=30,
                         help="seconds between items, so one item's rate limit does not spill into the next")
+    parser.add_argument("--name", type=str, help="write in the format model_name_feat_added for each eval")
     args = parser.parse_args()
 
     items = load_items(args.item)
     if not items:
         sys.exit("no matching items")
 
-    out_dir = RUNS / datetime.now().strftime("%Y-%m-%dT%H-%M-%S")
+    out_dir = RUNS / args.name
     out_dir.mkdir(parents=True)
     print(f"saving runs to {out_dir}\n")
 
@@ -153,15 +207,24 @@ def main():
         record = run_item(item, out_dir)
         summary.append(record)
         path = " → ".join(record["tools"]) or "(no tool calls)"
-        print(f"{record['status']:8} {item['id']}")
+        print(f"{record['status']:8} {item['id']}   [model: {record['model']}]")
         print(f"         {path}")
-        if record["status"] != "ok" or "problem" in record:
+        if "aborted" in record:
+            print(f"         {record['aborted']['error_type']}: {record['aborted']['message'][:200]}")
+        elif record["status"] != "ok" or "problem" in record:
             print(f"         {record.get('problem', '')} {record.get('stderr_tail', '')[-300:]}")
+
+        if "aborted" in record and is_daily_limit(record["aborted"]):
+            print("\nSTOPPED: the provider's daily limit is used up, so every item after this one would abort too.")
+            print("Run the rest after the limit resets, with --item for each item that did not finish.")
+            break
 
     with open(out_dir / "summary.json", "w") as f:
         json.dump(summary, f, indent=2)
     ok = sum(r["status"] == "ok" for r in summary)
-    print(f"\n{ok}/{len(summary)} runs finished normally; saved to {out_dir}")
+    aborted = sum(r["status"] == "aborted" for r in summary)
+    print(f"\n{ok}/{len(items)} runs finished normally, {aborted} aborted, "
+          f"{len(items) - len(summary)} not run; saved to {out_dir}")
 
 
 if __name__ == "__main__":
