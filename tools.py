@@ -124,13 +124,17 @@ TODO_TOOL = {
     "type" : "function",
     "function" : {
         "name" : "todo_write",
-        "description": (
-            "Plan and track multi-step work. Replaces the whole list each time, so "
-            "include every item. Keep exactly one item in_progress while work remains; "
-            "if none is in_progress, the first pending item is started for you. "
-            "Mark an item completed only after the work and its check are done. "
-            "Do not use for a single trivial step."
-        ),
+"description": (
+    "Plan and track multi-step work. When the user asks for a plan, or the task has "
+    "three or more steps, call this FIRST, before any other tool. A list written after "
+    "the work is done is useless. "
+    "Replaces the whole list each time, so include every item. "
+    "Mark an item in_progress before you start it, and completed right after you finish it "
+    "and check it; do not mark several items completed at once at the end. "
+    "Keep exactly one item in_progress while work remains; if none is in_progress, "
+    "the first pending item is started for you. "
+    "Do not use for a single trivial step."
+),
         "parameters": {
   "type": "object",
   "properties": {
@@ -161,27 +165,33 @@ GREP_TOOL = {
     "function": {
         "name": "grep",
         "description": (
-            "Search file contents in the workspace with an extended regular expression "
-            "(use [0-9], not \\d). Grep searches contents inside a file not file names. To see which files exist, use list_dir.  Use it instead of reading whole files to find where "
-            "something is defined or used. To find a definition, search \"def name\" or "
-            "\"class name\" with file_glob \"*.py\" and context 2: the result usually "
-            "answers 'where is X?' on its own, with no read_file needed. Use a specific "
-            "pattern; broad ones like a single short word return many matches. "
-            "Gitignored files are skipped. Results are capped."
+            "Search the text inside files for a pattern (an extended regular expression; "
+            "use [0-9], not \\d). It searches file contents only, never file names: to see "
+            "which files exist, or to find a file by its name, use list_dir. "
+            "Use grep to find where something is defined or used instead of reading whole "
+            "files. To find a definition, search \"def name\" or \"class name\" with "
+            "file_glob \"*.py\" and context 2: the result often answers 'where is X?' on "
+            "its own. Use a specific pattern; a short common word returns many matches. "
+            "Each result line looks like path:line:text (context lines use - instead of :); "
+            "the path and line number are not part of the file, so never copy them into "
+            "edit_file. 'no matches' is a definite answer: the text is not in any searched "
+            "file. Do not repeat the search with small variations; try at most one clearly "
+            "different pattern, then answer. Gitignored files are skipped. Results are capped."
         ),
         "parameters": {
             "type": "object",
             "properties": {
                 "pattern": {"type": "string",
-                            "description": "Regular expression, e.g. \"def func\""},
+                            "description": "Regular expression matched against the text inside files, e.g. \"def total\""},
                 "path": {"type": "string",
-                         "description": "Folder or file to search (default: the whole workspace)"},
+                         "description": "Folder or file to search, relative to the workspace root (default: the whole workspace)"},
                 "file_glob": {"type": "string",
-                              "description": "Only files matching this, e.g. \"*.py\""},
+                              "description": "Only search files whose names match this, e.g. \"*.py\""},
                 "ignore_case": {"type": "boolean"},
                 "output": {"type": "string", "enum": ["lines", "files", "count"],
-                           "description": "lines (default), files, or count"},
-                "context": {"type": "integer", "minimum": 0, "maximum": 5, "description": "Lines to show before and after each match"}
+                           "description": "lines (default): the matching lines; files: only the names of files whose CONTENT matches (not a file finder); count: matches per file"},
+                "context": {"type": "integer", "minimum": 0, "maximum": 5,
+                            "description": "Lines to show before and after each match"}
             },
             "required": ["pattern"],
             "additionalProperties": False,
