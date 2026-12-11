@@ -10,8 +10,6 @@ load_dotenv()  # must run before any os.environ read below
 
 INTERACTIVE = sys.stdin.isatty()
 
-
-
 def data_dir(root):
     """Return the workspace's data folder under ~/.harness, creating it if needed"""
 
@@ -92,3 +90,4 @@ LOG_BACKUPS = env_int("HARNESS_LOG_BACKUPS", 3, minimum=1)
 
 
 
+MODEL_NAME = os.environ.get("GEMINI_MODEL_NAME")

@@ -96,7 +96,7 @@ class LogContextTests(unittest.TestCase):
         session_id, events_path = create_session(self.tmp)
         set_session(session_id)                        # what __main__ does after get_session
         providers.complete = FakeComplete(fail=fail)
-        agent.run_agent(session_id, events_path=events_path, project_dir=self.tmp,
+        agent.run_agent("test-model", session_id, events_path=events_path, project_dir=self.tmp,
                         gate=Gate(), tool_profile="development", one_shot_prompt="hi")
         return session_id, events_path
 

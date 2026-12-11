@@ -149,7 +149,7 @@ def slept(monkeypatch):
 
 
 def use_client(monkeypatch, client):
-    monkeypatch.setattr(client_module, "get_client", lambda: client)
+    monkeypatch.setattr(client_module, "get_client", lambda model: client)
 
 
 def test_complete_raises_the_classified_error_with_the_original_as_cause(monkeypatch, slept):

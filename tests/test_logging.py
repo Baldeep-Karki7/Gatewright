@@ -120,7 +120,7 @@ class LoggingTests(unittest.TestCase):
     def run_calls(self, tool_calls, profile="development", deny=()):
         log = FakeLog()
         with mock.patch.object(providers, "complete", ScriptedComplete(tool_calls)):
-            llm.call_llm([{"role": "user", "content": "go"}],
+            llm.call_llm("test-model", [{"role": "user", "content": "go"}],
                          dict(TOOLS), event_log=log, session_id="s",
                          tool_profile=profile, gate=Gate(deny))
         return log

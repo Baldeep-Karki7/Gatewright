@@ -54,7 +54,7 @@ class FakeLog:
 
 def run_call_llm(fake, messages):
     with mock.patch.object(providers, "complete", fake):
-        return llm.call_llm(messages, {}, event_log=FakeLog(),
+        return llm.call_llm("test-model", messages, {}, event_log=FakeLog(),
                             session_id="s", tool_profile="development", gate=None)
 
 
@@ -133,7 +133,7 @@ class RunTurnTests(unittest.TestCase):
                                     {"role": "tool", "content": "x" * 50}]
         todo = types.SimpleNamespace(items=[], active=False)
         with mock.patch("builtins.print"):     # keep the test output clean
-            finished = agent.run_turn(messages, "start-id", 1, log, "/tmp", "s", todo,
+            finished = agent.run_turn("test-model", messages, "start-id", 1, log, "/tmp", "s", todo,
                                       "development", gate=None)
         return finished, messages, log
 

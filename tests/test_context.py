@@ -133,7 +133,7 @@ class CallLlmTests(unittest.TestCase):
 
     def call(self, fake, msgs):
         with mock.patch.object(providers, "complete", fake):
-            return llm.call_llm(msgs, {}, event_log=FakeLog(), session_id="s",
+            return llm.call_llm("test-model", msgs, {}, event_log=FakeLog(), session_id="s",
                                 tool_profile="development", gate=None)
 
     def test_7_sends_trimmed_copy_keeps_full_history(self):
@@ -168,7 +168,7 @@ class RunTurnTests(unittest.TestCase):
             msgs = [SYS, {"role": "user", "content": "Z" * 30000}]
             log = FakeLog()
             todo = types.SimpleNamespace(items=[], active=False)
-            agent.run_turn(msgs, "start-id", 1, log, "/tmp", "s", todo,
+            agent.run_turn("test-model", msgs, "start-id", 1, log, "/tmp", "s", todo,
                            "development", gate=None)
             self.assertEqual(msgs, [SYS])
             self.assertEqual([e.type for e in log.events], ["turn_aborted"])
