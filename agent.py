@@ -1,5 +1,4 @@
 import logging
-import os
 import sys
 import time
 import traceback
@@ -15,6 +14,7 @@ from agent_config import (
     LOG_BACKUPS,
     LOG_MAX_BYTES,
     LOG_PATH,
+    MODEL_NAME,
     SYSTEM,
 )
 from events.display import ConsoleDisplay
@@ -27,6 +27,7 @@ from events.utils import abort_turn
 from grep_tool import grep
 from llm import OverBudget, RepeatedRejection, call_llm
 from log_context import ContextFilter, reset_turn, set_session, set_turn
+from memory import catch_up_memory, update_memory
 from parseArgs import parse_args
 from permissions.approver import build_gate
 from permissions.gate import Gate
@@ -84,7 +85,7 @@ def plan_state(todo_store):
     return [i.model_dump() for i in todo_store.items]
 
 
-def run_turn(messages, start_id, checkpoint, event_log,project_dir, session_id, todo_store, tool_profile, gate: Gate):
+def run_turn(model, messages, start_id, checkpoint, event_log,project_dir, session_id, todo_store, tool_profile, gate: Gate):
     """Run the model on the current messages. On failure, undo the turn and record it.
 
     Returns True if the turn finished, False if it was aborted.
@@ -100,7 +101,7 @@ def run_turn(messages, start_id, checkpoint, event_log,project_dir, session_id, 
     forget_recent_reads()
     try:
         for attempt in range(MAX_TODO_NUDGES + 1):
-            reply = call_llm( messages, available_functions, event_log=event_log, session_id = session_id, tool_profile = tool_profile, gate=gate, turn_start=checkpoint)
+            reply = call_llm(model, messages, available_functions, event_log=event_log, session_id = session_id, tool_profile = tool_profile, gate=gate, turn_start=checkpoint)
 
             if nudge_at is not None:
                 del messages[nudge_at]
@@ -256,7 +257,7 @@ def make_message_reader():
     session = PromptSession()
     return lambda: session.prompt("User : ")
 
-def run_agent(session_id, events_path, project_dir, gate, tool_profile, one_shot_prompt=None,):
+def run_agent(model, session_id, events_path, project_dir, gate, tool_profile, one_shot_prompt=None,):
     # Initialize the event log for this session here.
     # Adapt this to your EventLog constructor.
 
@@ -313,7 +314,7 @@ def run_agent(session_id, events_path, project_dir, gate, tool_profile, one_shot
             (i for i, m in enumerate(messages) if m["role"] == "user"),
             default=len(messages),
         )
-        run_turn(messages, start_id, checkpoint, event_log,
+        run_turn(model, messages, start_id, checkpoint, event_log,
                  project_dir, session_id, todo_store, tool_profile, gate)
         restore_system_prompt(messages, todo_store)
 
@@ -356,7 +357,7 @@ def run_agent(session_id, events_path, project_dir, gate, tool_profile, one_shot
             "content": user_input
         })
 
-        finished = run_turn(messages, user_event.id, checkpoint, event_log, project_dir, session_id, todo_store, tool_profile, gate)
+        finished = run_turn(model, messages, user_event.id, checkpoint, event_log, project_dir, session_id, todo_store, tool_profile, gate)
         restore_system_prompt(messages, todo_store)
 
         if one_shot:
@@ -380,10 +381,17 @@ if __name__ == "__main__":
     #build the gate
     gate = build_gate(args)
 
-    MODEL_NAME = os.environ["GEMINI_MODEL_NAME"]
+    #MODEL_NAME from agent_config
     providers.check_model(MODEL_NAME)
     print(f'Using model {MODEL_NAME}')
 
-    finished = run_agent(session_id, events_path=events_path, project_dir=DATA_DIR, tool_profile=args.profile, one_shot_prompt=args.prompt, gate=gate)
+    #update the memory.md if any of the session before were not used to update the memory
+    catch_up_memory(skip_id=session_id)
+
+    try:
+        finished = run_agent(MODEL_NAME, session_id, events_path=events_path, project_dir=DATA_DIR, tool_profile=args.profile, one_shot_prompt=args.prompt, gate=gate)
+    finally:
+        #save the memory of the currnt session to memory.md
+        update_memory(session_id)
     if not finished:
         sys.exit(1)     # the turn was aborted (rate limit, network, ...): see the turn_aborted event

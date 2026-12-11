@@ -1,6 +1,5 @@
 import json
 import logging
-import os
 import time
 from uuid import uuid4
 
@@ -23,9 +22,7 @@ from tools import (
 logger = logging.getLogger(__name__)
 
 MAX_STEPS = 20
-#.get: importing llm must work without a model set (tests, CI). agent.py's
-#providers.check_model() stops the real run with a clear message if it is empty.
-MODEL_NAME = os.environ.get("GEMINI_MODEL_NAME", "")
+
 
 TOOLS = [READ_TOOL, LIST_TOOL, WRITE_TOOL, SHELL_TOOL, EDIT_TOOL, TODO_TOOL, GREP_TOOL]
 
@@ -76,7 +73,7 @@ def fix_tool_name(name, available_functions):
     return short if short in available_functions else name
    
 
-def call_llm(messages: list, available_functions: dict,
+def call_llm(model, messages: list, available_functions: dict,
              event_log: EventLog, session_id: str, tool_profile:str, gate, turn_start=None) -> str:
     """Run the model until it answers, executing tool calls along the way.
 
@@ -106,7 +103,7 @@ def call_llm(messages: list, available_functions: dict,
         
         try:
             response = providers.complete(
-                model=MODEL_NAME,
+                model=model,
                 messages=to_send,
                 tools=selected_tools,
             )
@@ -136,7 +133,7 @@ def call_llm(messages: list, available_functions: dict,
 
         logger.info(
             "MODEL call: model=%s estimated = %d prompt_tokens = %d completion_tokens = %d",
-            MODEL_NAME,          # the name actually sent (line 131), not the one agent.py prints
+            model,          # the name actually sent (line 131), not the one agent.py prints
             estimate,
             response.usage.prompt_tokens,
             response.usage.completion_tokens,
