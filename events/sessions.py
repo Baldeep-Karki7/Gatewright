@@ -193,3 +193,77 @@ def get_session(args, project_dir, interactive=True):
             session_id = args.resume
 
         return resume_session(project_dir, session_id)
+
+
+#to update the MEMORY.md
+
+def update_session_metadata(project_dir, session_id):
+
+    """Update the session's metadata"""
+
+    metadata_path = os.path.join(project_dir, "sessions.json")
+
+    with open(metadata_path,'r', encoding="utf-8") as file:
+        metadata = json.load(file)
+
+    for session in metadata["sessions"]:
+        if session["id"] == session_id:
+            session.update(
+                {"updated_at" : datetime.now(timezone.utc).isoformat()}
+            )
+            break
+    else:
+        raise ValueError(f"Session {session_id} not found")
+    
+    with open(metadata_path, 'w', encoding='utf-8') as file:
+        json.dump(metadata, file, indent =4)
+
+def mark_memory_done(project_dir, session_id):
+    #update the sessons' metadata that the memory has been updated using this session's messages
+
+    #if the session already has memory_at attribute update it
+    #else copy that data to anotehr and replace or smth similar
+    
+    metadata_path = os.path.join(project_dir, "sessions.json")
+    
+    with open(metadata_path,'r', encoding="utf-8") as file:
+        metadata = json.load(file)
+
+    for session in metadata["sessions"]:
+            if session["id"] == session_id: 
+                #mark the session as having contirbuted to memory.md at this time
+                session.update(
+                    {"memory_at" : datetime.now(timezone.utc).isoformat()})
+                break
+    else:
+        raise ValueError(f"Session {session_id} not found")
+
+    with open(metadata_path, 'w', encoding='utf-8') as file:
+        json.dump(metadata, file, indent =4)
+
+
+def session_needing_memory(project_dir, skip_id = None):
+    #ids where memory_at is missing or memory_at is older than updated_at
+
+    metadata_path = os.path.join(project_dir, "sessions.json")
+    
+    with open(metadata_path,'r', encoding="utf-8") as file:
+        metadata = json.load(file)
+
+    ids = []
+    
+    for session in metadata["sessions"]:
+
+        if session["id"] == skip_id:
+            continue
+
+        if not session.get("memory_at"):
+            ids.append(session.get("id"))
+            continue
+
+        memory_at = session.get("memory_at")
+        updated_at = session.get("updated_at")
+        if datetime.fromisoformat(memory_at) < datetime.fromisoformat(updated_at):
+            ids.append(session.get("id"))
+
+    return ids
