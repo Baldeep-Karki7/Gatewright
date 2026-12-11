@@ -385,8 +385,9 @@ from the workspace path:
 
 ```
 ~/.harness/projects/harness-30bd341d393b/
-├── sessions.json                 list of sessions (titles, update times)
+├── sessions.json                 list of sessions (titles, update times, memory_at)
 ├── sessions/<session-id>.jsonl   transcript: one file per session
+├── memory/MEMORY.md              semantic memory: facts learned across sessions
 └── agent.log                     diagnostic log, shared by all sessions in this workspace
     agent.log.1 … agent.log.3     older parts after rotation
 ```
@@ -428,6 +429,66 @@ grep call_g88q sessions/*.jsonl             # full arguments and result of one t
 - `rule`: a deny/ask/allow rule matched
 - `user`: the approver answered (terminal, auto-yes, or auto-deny)
 - `error`: the check crashed and the call was refused (fail-closed)
+
+---
+
+## Semantic memory
+
+Each session starts with a fresh conversation. The transcript remembers what
+happened (episodic memory); `MEMORY.md` keeps what was **learned**: how the project
+works, its conventions, and the user's preferences. One file per workspace:
+
+```markdown
+# Project memory
+
+- Tests run with: venv/bin/python -m pytest -q (from the repo root)
+- The user prefers short answers, one step at a time
+```
+
+> **Status:** facts are written after every session, but they are **not yet loaded
+> into the model's prompt**. That is the next step.
+
+**When it is updated**
+
+| When | What happens |
+|---|---|
+| Session end (`exit`, Ctrl+D, Ctrl+C, an error) | `update_memory(session_id)` runs in a `finally` block |
+| Session start | `catch_up_memory()` processes up to 3 earlier sessions that were never processed (the process was killed, or the model call failed) |
+
+**How one session becomes facts** (`memory/update.py`)
+
+1. Read the session's transcript and drop aborted turns.
+2. `session_summary()` turns it into short text: user messages, the agent's answers
+   (cut to 500 characters) and one line per tool call. Tool **outputs** are left out:
+   they are large and hold no lasting facts. Capped at 6,000 characters, newest kept.
+3. `extract_facts()` makes **one** model call with the current facts and the summary.
+   The model returns the full updated list as JSON: `{"facts": [...]}`.
+4. `save_facts()` writes `MEMORY.md` (temporary file, then rename: never half-written).
+5. `mark_memory_done()` sets `memory_at` on the session in `sessions.json`.
+
+A session needs processing when it has no `memory_at`, or when `updated_at` is newer
+(it was resumed). A session with nothing to learn is marked without a model call.
+
+**Failures never stop the harness.** If the model call fails, the session is not
+marked and is retried at the next start. Any other error is logged to `agent.log`
+with a `memory:` prefix.
+
+**Limits:** at most 30 facts, 200 characters each, loaded from `MEMORY.md`.
+
+**Model:** memory uses the model in `GROQ_MODEL_NAME2` (`memory/config.py`), not the
+agent's model. The prompt asks the model to leave out secrets, but `MEMORY.md` is
+built from your messages: treat it like the transcript.
+
+`MEMORY.md` is plain text: you can read, edit or delete it. Deleting it starts an
+empty memory; already-marked sessions are not processed again.
+
+| File | Contents |
+|---|---|
+| `memory/store.py` | `load_facts`, `save_facts`: read and write `MEMORY.md` |
+| `memory/extract.py` | `session_summary`, `extract_facts`: summary and the model call |
+| `memory/update.py` | `update_memory`, `catch_up_memory`: the whole pipeline |
+| `memory/config.py` | The extraction prompt and the memory model |
+| `events/sessions.py` | `mark_memory_done`, `session_needing_memory` |
 
 ---
 
@@ -507,6 +568,9 @@ And the rest of the harness:
 | `test_log_context.py` | `session=` / `turn=` on every log line, including library lines |
 | `test_rotation.py` | Log rotation, file count and size limits |
 | `test_shell_env.py` | Shell commands cannot see API keys |
+| `test_memory_store.py` | `MEMORY.md` format, limits, save/load round trip |
+| `test_memory.py` | Session summary, fact extraction, marking sessions, catch-up |
+| `test_provider_settings.py` | Which key and base URL each model name uses |
 
 Shared helpers for the file-tool tests (a temporary workspace, `make_file`, ...) are in
 `tests/conftest.py`. Every file test runs in its own temporary folder, never in the repo.

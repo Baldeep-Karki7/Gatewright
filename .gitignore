@@ -25,3 +25,4 @@ status.txt
 
 # saved eval runs (large, machine-specific)
 evals/trajectory/runs/*
+evals/minibench/runs/*
