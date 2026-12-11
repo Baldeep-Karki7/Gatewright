@@ -148,13 +148,13 @@ class CallLlmTests(unittest.TestCase):
         self.assertEqual(len(msgs), n_before, "full history kept (no new msg on plain reply)")
         self.assertEqual(msgs[1]["content"], "question 1", "old turn still in memory")
 
-    def test_5b_nothing_fits_raises_context_length_without_api_call(self):
+    def test_5b_nothing_fits_raises_over_budget_without_api_call(self):
         llm.CONTEXT_BUDGET = 2000
         msgs = [SYS, {"role": "user", "content": "Z" * 30000}]
         fake = RecordingComplete()
-        with self.assertRaises(llm.RequestTooLarge) as cm:
+        with self.assertRaises(llm.OverBudget) as cm:
             self.call(fake, msgs)
-        self.assertEqual(cm.exception.kind, "context_length")
+        self.assertIn("budget is 2000", str(cm.exception))
         self.assertEqual(fake.sent, [], "no API call should be made")
 
 
