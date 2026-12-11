@@ -30,17 +30,19 @@ MODEL_NAME = os.environ.get("GEMINI_MODEL_NAME", "")
 TOOLS = [READ_TOOL, LIST_TOOL, WRITE_TOOL, SHELL_TOOL, EDIT_TOOL, TODO_TOOL, GREP_TOOL]
 
 
-class RequestTooLarge(Exception):
-    """when a request is too large for the model, it has to be made smaller first
+# class RequestTooLarge(Exception):
+#     """when a request is too large for the model, it has to be made smaller first
     
-    Retrying the same request is pointless, so this RequestTooLarge Exception is raised, instead of feeding the error back to the model
-    """
+#     Retrying the same request is pointless, so this RequestTooLarge Exception is raised, instead of feeding the error back to the model
+#     """
 
-    def __init__(self, kind, detail):
-        super().__init__(f"{kind} : {detail}")
-        self.kind = kind #rate_limit_tokens or context_length
-        self.detail = detail
+#     def __init__(self, kind, detail):
+#         super().__init__(f"{kind} : {detail}")
+#         self.kind = kind #rate_limit_tokens or context_length
+#         self.detail = detail
 
+class OverBudget(Exception):
+    """The history is still bigger than CONTEXT_BUDGET after trimming"""
 
 class RepeatedRejection(Exception):
     """The API rejected the same malformed tool call twice in a row
@@ -72,29 +74,6 @@ def fix_tool_name(name, available_functions):
         return name
     short = name.rsplit(".", 1)[1]
     return short if short in available_functions else name
-
-
-def too_large_kind(exc):
-    """Why the request is too big or None if it'ssome other error"""
-
-    if isinstance(exc, providers.ContextWindowExceededError):
-        return "context_length"
-    
-
-    status = getattr(exc, "status_code", None)
-    code = getattr(exc, "code", None)
-    text = str(getattr(exc, "message", exc)).lower()
-
-    #413 : one:request is bigger thatn per-minute token limit (Groq)
-    #litellm reports it as a 429 RateLimitError, so check the message too
-    if status == 413 or providers.is_request_too_large(exc):
-       return "rate_limit_tokens"
-
-   #400: messages list doens't fit in the models' context window
-    if status == 400 and (code == "context_length_exceeded" or "context length" in text or "maximum context" in text):
-       return "context_length"
-
-    return None
    
 
 def call_llm(messages: list, available_functions: dict,
@@ -117,10 +96,7 @@ def call_llm(messages: list, available_functions: dict,
         to_send, estimate = fit_to_budget(messages, selected_tools, CONTEXT_BUDGET, turn_start)
 
         if estimate > CONTEXT_BUDGET:
-            raise RequestTooLarge(
-                "context_length",
-                f"about {estimate} tokens after trimming; budget is {CONTEXT_BUDGET}"
-            )
+            raise OverBudget(f"about {estimate} tokens after trimming, budget is {CONTEXT_BUDGET}")
 
         cleared = sum(1 for m in to_send if m.get("content") == CLEARED)
         dropped = len(messages) - len(to_send)
@@ -134,35 +110,22 @@ def call_llm(messages: list, available_functions: dict,
                 messages=to_send,
                 tools=selected_tools,
             )
-        except Exception as exc:
+        except providers.BadRequest as exc:
             # The whole completion was rejected, so there is no message to
             # append and no tool call to answer. Give the model the reason and
             # let it try again; MAX_STEPS bounds the retries.
-            detail = getattr(exc, "message", str(exc))[:800]
 
-            #if req too large, retrying the same req can never work
-            kind = too_large_kind(exc)
-            if kind:
-                logger.warning("Request too large (%s, step %d): %s", kind, step, detail)
-                raise RequestTooLarge(kind, detail) from exc
+            logger.warning("API rejected the request (step %d): %s", step, exc.detail)
 
-            #401, 429, 5xx: agent.py handles these:
-            if not isinstance(exc, providers.BadRequestError):
-                raise
-
-            #400 about the models' tool calls
-            logger.warning("API rejected the request (step %d): %s", step, detail)
-
-            if detail == last_rejection:
-                raise RepeatedRejection(detail) from exc
-
-            last_rejection = detail
+            if exc.detail == last_rejection:
+                raise RepeatedRejection(exc.detail) from exc
+            last_rejection = exc.detail
 
             messages.append({
                 "role": "user",
                 "content": (
                     "Your previous response was rejected before any tool ran:\n"
-                    f"{detail}\n"
+                    f"{exc.detail}\n"
                     "Call one of the declared tools with every required argument "
                     "present and correctly typed, then try again."
                 ),

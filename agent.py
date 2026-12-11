@@ -25,7 +25,7 @@ from events.todos import CANCELLED, TERMINAL, TodoStore, latest_todos, resume_no
 from events.types import MessageEvent
 from events.utils import abort_turn
 from grep_tool import grep
-from llm import RepeatedRejection, RequestTooLarge, call_llm
+from llm import OverBudget, RepeatedRejection, call_llm
 from log_context import ContextFilter, reset_turn, set_session, set_turn
 from parseArgs import parse_args
 from permissions.approver import build_gate
@@ -131,33 +131,74 @@ def run_turn(messages, start_id, checkpoint, event_log,project_dir, session_id, 
                     "tell the user what is unverified."
                 ),
             })
-    except RequestTooLarge as e:
-        logger.warning("turn aborted, request too large: %s", e.kind)
-        if e.kind == "rate_limit_tokens":
-            print("This request is bigger thatn your provider's per-minute token limit", "so it cant be sent/ Aks about a smaller part of the file, lower HARNESS_READ_MAX_CHARS, or use a higher provider tier.")
-        else:
-            print("The conversation no longer fits in the model's context window. Start a new session or ask about a smaller part of the code")
+    except providers.RequestTooLarge as e:
+        logger.warning("turn aborted, request too large: %s", e)
+        print("This request is bigger than your provider's per-minute token limit, so it can't be sent. "
+      "Ask about a smaller part of the file, lower HARNESS_READ_MAX_CHARS, or use a higher provider tier.")
         abort_turn(messages, checkpoint, start_id, event_log, e, project_dir, session_id)
-    except providers.AuthenticationError as e:
+    except providers.ContextTooLong as e:
+        logger.warning("turn aborted, request too large: %s", e)
+        print("The conversation no longer fits in the model's context window. Start a new session or ask about a smaller part of the code")
+        abort_turn(messages, checkpoint, start_id, event_log, e, project_dir, session_id)
+    except providers.AuthError as e:
         logger.exception("Auth failed")
-        print("API key rejected. Check Ollama API key")
+        print("API key rejected. Check API key")
         abort_turn(messages, checkpoint, start_id, event_log, e, project_dir, session_id)
-    except providers.RateLimitError as e:
+    except providers.RateLimited as e:
         logger.exception("Rate limited after retries")
         print("Too many requests. Wait a minute and retry")
         abort_turn(messages, checkpoint, start_id, event_log, e, project_dir, session_id)
-    except (providers.APIConnectionError, providers.Timeout) as e:
+    # The daily (or paid) quota is used up: waiting a minute won't help, so say so.
+    except providers.QuotaExceeded as e:
+        logger.warning("turn aborted, quota exceeded (status %s): %s", e.status, e.detail)
+        print("The provider's daily quota (or credit) is used up. "
+              "Try again after it resets, or switch to another model or key in .env.")
+        abort_turn(messages, checkpoint, start_id, event_log, e, project_dir, session_id)
+    except providers.NetworkError as e:
         logger.exception("Could not reach the API")
         print("Network failure after retries. Check the connection and try again")
+        abort_turn(messages, checkpoint, start_id, event_log, e, project_dir, session_id)
+    except OverBudget as e:
+        logger.warning("turn aborted, over budget: %s", e)
+        print("The conversation is bigger than CONTEXT_BUDGET, even after trimming. "
+            "Start a new session, or raise HARNESS_CONTEXT_BUDGET in .env.")
         abort_turn(messages, checkpoint, start_id, event_log, e, project_dir, session_id)
     except RepeatedRejection as e:
         logger.warning("turn aborted, the same tool call was rejected twice")
         print("The model kept sending the same malformed tool call, so the turn was stopped. "
               "Try again, or rephrase the request.")
         abort_turn(messages, checkpoint, start_id, event_log, e, project_dir, session_id)
-    except Exception as e:
+    #bad request only appears here after a retry
+    except providers.BadRequest as e:
+        logger.warning("turn aborted, the API rejected the request: %s", e.detail)
+        print("The provider rejected the request (400). The turn was stopped; "
+              "see agent.log for the details.")
+        abort_turn(messages, checkpoint, start_id, event_log, e, project_dir, session_id)
+    except providers.ModelNotFound as e:
+        logger.warning("turn aborted, model not found: %s", e.detail)
+        abort_turn(messages, checkpoint, start_id, event_log, e, project_dir, session_id)
+        print(f"Model {MODEL_NAME!r} was not found",
+              "Fix the model name in .env and start the agent again.")
+        sys.exit(1)
+
+    # Reaches here only after the SDK's retries and complete()'s wait have failed.
+    except providers.ServerError as e:
+        logger.warning("turn aborted, provider error %s: %s", e.status, e.detail)
+        print(f"The provider is having problems (status {e.status}). "
+              "Wait a minute and try again.")
+        abort_turn(messages, checkpoint, start_id, event_log, e, project_dir, session_id)
+
+    except providers.UnknownProviderError as e:
         logger.exception("turn failed")
         traceback.print_exc()
+        abort_turn(messages, checkpoint, start_id, event_log, e, project_dir, session_id)
+    # A bug in the harness itself (KeyError, TypeError...): log the full traceback,
+    # undo the turn, and keep the session alive. Must stay the LAST except block,
+    # or it would catch the provider errors above first.
+    except Exception as e:
+        logger.exception("turn failed: bug in the harness")
+        print(f"Internal error ({type(e).__name__}: {e}). The turn was undone; "
+              "the full traceback is in agent.log.")
         abort_turn(messages, checkpoint, start_id, event_log, e, project_dir, session_id)
     finally:
         after = snapshot()
